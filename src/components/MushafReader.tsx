@@ -49,6 +49,7 @@ interface MushafReaderProps {
   activeKhatma: KhatmaItem | null;
   onCompleteKhatmaDay: (id: string) => void;
   openTafsirSignal: number;
+  onExitToHub: () => void;
   onExitToKhatma: () => void;
   onExitToHome?: () => void;
 }
@@ -174,6 +175,7 @@ export const MushafReader: React.FC<MushafReaderProps> = ({
   activeKhatma,
   onCompleteKhatmaDay,
   openTafsirSignal,
+  onExitToHub,
   onExitToKhatma,
   onExitToHome,
 }) => {
@@ -505,7 +507,7 @@ export const MushafReader: React.FC<MushafReaderProps> = ({
         else if (showTafsirDrawer) setShowTafsirDrawer(false);
         else if (showNotesDrawer) setShowNotesDrawer(false);
         else if (controlsVisible) setControlsVisible(false);
-        else onExitToKhatma();
+        else onExitToHub();
         return;
       }
       if (showIndexModal || showTafsirDrawer || showNotesDrawer) return;
@@ -524,7 +526,7 @@ export const MushafReader: React.FC<MushafReaderProps> = ({
     showTafsirDrawer,
     showNotesDrawer,
     controlsVisible,
-    onExitToKhatma,
+    onExitToHub,
   ]);
 
   // Interactive swipe gesture with live 3D drag tilt
@@ -1046,13 +1048,13 @@ export const MushafReader: React.FC<MushafReaderProps> = ({
   return (
     <div
       dir="rtl"
-      className={`fixed inset-0 z-40 flex h-[100dvh] w-full flex-col items-center justify-center overflow-hidden select-none transition-colors duration-300 ${
+      className={`fixed inset-0 z-40 flex h-[100dvh] w-full flex-col items-center justify-center overflow-hidden pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(0.5rem,env(safe-area-inset-bottom))] select-none transition-colors duration-300 ${
         isNight ? 'bg-[#050D0B]' : 'bg-[#E5DBCA]'
       }`}
     >
       {/* Subtle toast feedback */}
       {toast && (
-        <div className="fixed left-1/2 top-5 z-[60] -translate-x-1/2 whitespace-nowrap rounded-full border border-[#C5A059]/40 bg-[#0B3B2E] px-5 py-2 text-xs font-medium text-[#F3E6C9] shadow-lg dark:bg-[#C5A059] dark:text-[#071310]">
+        <div className="fixed left-1/2 top-[max(1rem,calc(env(safe-area-inset-top)+0.5rem))] z-[60] max-w-[90vw] -translate-x-1/2 truncate rounded-full border border-[#C5A059]/40 bg-[#0B3B2E] px-5 py-2 text-xs font-medium text-[#F3E6C9] shadow-lg dark:bg-[#C5A059] dark:text-[#071310]">
           {toast}
         </div>
       )}
@@ -1065,7 +1067,7 @@ export const MushafReader: React.FC<MushafReaderProps> = ({
             onCompleteKhatmaDay(activeKhatma.id);
             showToast('ما شاء الله! تم إتمام ورد اليوم والانتقال للورد التالي');
           }}
-          className="fixed right-4 top-4 z-50 flex min-h-[36px] items-center gap-1.5 rounded-full border border-[#C5A059]/50 bg-[#0B3B2E]/92 px-3.5 text-xs font-medium text-[#F3E6C9] shadow-md backdrop-blur-sm transition-transform hover:scale-105"
+          className="fixed right-4 top-[max(0.75rem,calc(env(safe-area-inset-top)+0.25rem))] z-50 flex min-h-[36px] items-center gap-1.5 rounded-full border border-[#C5A059]/50 bg-[#0B3B2E]/92 px-3.5 text-xs font-medium text-[#F3E6C9] shadow-md backdrop-blur-sm transition-transform hover:scale-105"
         >
           <Check className="h-3.5 w-3.5 text-[#D9BB7C]" />
           <span>إتمام ورد اليوم</span>
@@ -1073,7 +1075,7 @@ export const MushafReader: React.FC<MushafReaderProps> = ({
       )}
 
       {/* Full-Height 3D Realistic Book Stage */}
-      <div className="mushaf-stage-3d relative flex h-full w-full max-w-[780px] items-center justify-center px-2 py-2 sm:px-6 sm:py-3">
+      <div className="mushaf-stage-3d relative flex min-h-0 flex-1 w-full max-w-[780px] items-center justify-center px-2 py-1 sm:px-6 sm:py-2.5">
         {/* Whisper-quiet side navigation buttons on tablet/desktop */}
         <button
           type="button"
@@ -1169,53 +1171,57 @@ export const MushafReader: React.FC<MushafReaderProps> = ({
         </button>
       </div>
 
-      {/* Slim Bottom Tap-to-Toggle Control Bar (Strictly Hidden Until Tapped) */}
+      {/* Slim Centered Bottom Tap-to-Toggle Control Bar (Strictly Hidden Until Tapped) */}
       {controlsVisible && (
         <div
-          onClick={(e) => e.stopPropagation()}
-          role="toolbar"
-          aria-label="أدوات المصحف"
-          className="mushaf-bar-enter pb-safe fixed bottom-3 left-1/2 z-50 w-[calc(100%-20px)] max-w-2xl rounded-2xl border border-[#C5A059]/40 bg-[#0B3B2E]/96 px-2.5 py-2 text-white shadow-2xl backdrop-blur-md"
+          dir="rtl"
+          className="pointer-events-none fixed inset-x-0 bottom-0 z-50 flex justify-center px-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
         >
-          {/* Optional selected ayah or active Khatma meta strip */}
-          {(focusedAyah || (activeWirdRange && activeKhatma && isInsideWird)) && (
-            <div className="mb-1.5 flex items-center justify-between gap-2 border-b border-white/12 px-2 pb-1.5 text-[11px] text-[#F3E6C9]">
-              <span className="truncate">
-                {focusedAyah
-                  ? `${focusedAyah.surah.name} · آية ${toArabicDigits(focusedAyah.numberInSurah)}`
-                  : `${activeKhatma?.title} · ورد اليوم ${toArabicDigits(activeWirdRange?.day || 1)} (ص ${toArabicDigits(activeWirdRange?.fromPage || 1)}–${toArabicDigits(activeWirdRange?.toPage || 1)})`}
-              </span>
-              {focusedAyah ? (
-                <button
-                  type="button"
-                  onClick={() => setFocusedAyah(null)}
-                  className="shrink-0 text-white/75 hover:text-white"
-                >
-                  إلغاء
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={onExitToKhatma}
-                  className="shrink-0 text-[#D9BB7C] hover:underline"
-                >
-                  الختمات
-                </button>
-              )}
-            </div>
-          )}
+          <div
+            onClick={(e) => e.stopPropagation()}
+            role="toolbar"
+            aria-label="أدوات المصحف"
+            className="mushaf-bar-enter pointer-events-auto w-full max-w-[92vw] rounded-2xl border border-[#C5A059]/40 bg-[#0B3B2E]/96 px-2 py-2 text-white shadow-2xl backdrop-blur-md sm:max-w-2xl sm:px-3"
+          >
+            {/* Optional selected ayah or active Khatma meta strip */}
+            {(focusedAyah || (activeWirdRange && activeKhatma && isInsideWird)) && (
+              <div className="mb-1.5 flex items-center justify-between gap-2 border-b border-white/12 px-2 pb-1.5 text-[11px] text-[#F3E6C9]">
+                <span className="truncate">
+                  {focusedAyah
+                    ? `${focusedAyah.surah.name} · آية ${toArabicDigits(focusedAyah.numberInSurah)}`
+                    : `${activeKhatma?.title} · ورد اليوم ${toArabicDigits(activeWirdRange?.day || 1)} (ص ${toArabicDigits(activeWirdRange?.fromPage || 1)}–${toArabicDigits(activeWirdRange?.toPage || 1)})`}
+                </span>
+                {focusedAyah ? (
+                  <button
+                    type="button"
+                    onClick={() => setFocusedAyah(null)}
+                    className="shrink-0 text-white/75 hover:text-white"
+                  >
+                    إلغاء
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={onExitToKhatma}
+                    className="shrink-0 text-[#D9BB7C] hover:underline"
+                  >
+                    الختمات
+                  </button>
+                )}
+              </div>
+            )}
 
-          <div className="flex items-center justify-between gap-1 overflow-x-auto">
-            {/* Exit / Return button to show app header, bottom nav & AI button again */}
-            <button
-              type="button"
-              onClick={onExitToKhatma}
-              title="العودة لقوائم التطبيق"
-              className="flex min-h-[40px] shrink-0 items-center gap-1 rounded-xl bg-white/10 px-2.5 text-[11px] font-medium text-[#F3E6C9] transition-colors hover:bg-white/20 sm:text-xs"
-            >
-              <ArrowRight className="h-3.5 w-3.5 text-[#D9BB7C]" />
-              <span>عودة</span>
-            </button>
+            <div className="flex flex-wrap items-center justify-evenly gap-1 sm:flex-nowrap sm:justify-between">
+              {/* Exit / Return button back to Quran hub */}
+              <button
+                type="button"
+                onClick={onExitToHub}
+                title="العودة إلى قائمة المصحف"
+                className="flex min-h-[38px] shrink-0 items-center justify-center gap-1 rounded-xl bg-white/10 px-2.5 text-[11px] font-medium text-[#F3E6C9] transition-colors hover:bg-white/20 sm:text-xs"
+              >
+                <ArrowRight className="h-3.5 w-3.5 text-[#D9BB7C]" />
+                <span>عودة</span>
+              </button>
 
             <button
               type="button"
@@ -1321,7 +1327,7 @@ export const MushafReader: React.FC<MushafReaderProps> = ({
               type="button"
               onClick={togglePaperMode}
               aria-label={isNight ? 'وضع ورق المصحف' : 'الوضع الليلي للمصحف'}
-              className="flex min-h-[40px] min-w-[38px] shrink-0 items-center justify-center rounded-xl hover:bg-white/12"
+              className="flex min-h-[38px] min-w-[38px] shrink-0 items-center justify-center rounded-xl hover:bg-white/12"
             >
               {isNight ? (
                 <Sun className="h-4 w-4 text-[#D9BB7C]" />
@@ -1329,6 +1335,7 @@ export const MushafReader: React.FC<MushafReaderProps> = ({
                 <Moon className="h-4 w-4 text-[#D9BB7C]" />
               )}
             </button>
+          </div>
           </div>
         </div>
       )}
