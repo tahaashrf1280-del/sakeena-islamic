@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'sakinah-v1';
+const CACHE_VERSION = 'sakinah-v2';
 const APP_SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 const MEDIA_CACHE = `${CACHE_VERSION}-media`;
@@ -125,13 +125,21 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 4) Same-origin static assets: Stale-While-Revalidate
+  // 4) Same-origin static assets: Stale-While-Revalidate (never cache HTML fallbacks as JS/CSS)
   if (url.origin === self.location.origin) {
     event.respondWith(
       caches.match(request).then((cached) => {
         const networkFetch = fetch(request)
           .then((response) => {
-            if (response && response.ok) {
+            const contentType = response?.headers?.get('content-type') || '';
+            const isAssetReq = /\.(js|mjs|css|png|jpg|jpeg|svg|webp|woff2?)$/i.test(
+              url.pathname,
+            );
+            if (
+              response &&
+              response.ok &&
+              !(isAssetReq && contentType.includes('text/html'))
+            ) {
               const copy = response.clone();
               caches
                 .open(RUNTIME_CACHE)

@@ -296,6 +296,12 @@ export const IslamicAssistant: React.FC = () => {
         }),
       });
 
+      if (response.status === 404) {
+        throw new Error(
+          'خدمة المساعد الذكي تتطلب خادماً خلفياً متصلاً بـ Gemini API، وهي غير متاحة حالياً في وضع الاستضافة الساكنة.',
+        );
+      }
+
       const data = (await response.json().catch(() => ({}))) as {
         reply?: string;
         error?: string;
