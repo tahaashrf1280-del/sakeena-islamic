@@ -425,7 +425,7 @@ export const IslamicAssistant: React.FC = () => {
             className="assistant-panel-enter flex h-[100dvh] w-full flex-col overflow-hidden bg-[#F4F6F4] shadow-2xl sm:h-[min(650px,calc(100vh-110px))] sm:max-w-[420px] sm:rounded-3xl sm:border sm:border-[#0F513E]/15 dark:bg-[#071310] dark:sm:border-[#C5A059]/25"
           >
             {/* Header */}
-            <header className="relative flex shrink-0 items-center justify-between gap-3 overflow-hidden bg-gradient-to-l from-[#0B3B2E] via-[#0F513E] to-[#082B21] px-4 py-3.5 text-white">
+            <header className="relative flex shrink-0 items-center justify-between gap-3 overflow-hidden bg-gradient-to-l from-[#0B3B2E] via-[#0F513E] to-[#082B21] px-4 pb-3.5 pt-[max(env(safe-area-inset-top,0px),12px)] text-white sm:py-3.5">
               <div
                 className="islamic-pattern pointer-events-none absolute inset-0 opacity-45"
                 aria-hidden="true"

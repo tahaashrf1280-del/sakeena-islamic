@@ -10,7 +10,7 @@ interface HeaderBarProps {
 
 export const HeaderBar: React.FC<HeaderBarProps> = ({isDark, onToggleTheme, pageTitle}) => {
   return (
-    <header className="sticky top-0 z-30 border-b border-[#0F513E]/10 bg-[#F4F6F4]/88 backdrop-blur-md dark:border-[#C5A059]/15 dark:bg-[#071310]/88">
+    <header className="pt-safe-header fixed inset-x-0 top-0 z-30 border-b border-[#0F513E]/10 bg-[#F4F6F4]/92 backdrop-blur-md dark:border-[#C5A059]/15 dark:bg-[#071310]/92">
       <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-4 px-4 sm:px-6">
         <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
           <svg

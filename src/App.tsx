@@ -137,7 +137,7 @@ export default function App() {
         className={
           hideAppChrome
             ? 'w-full'
-            : 'mx-auto w-full max-w-5xl px-4 pb-24 pt-5 sm:px-6 sm:pt-7'
+            : 'main-below-header mx-auto w-full max-w-5xl px-4 pb-24 sm:px-6'
         }
       >
         {activeTab === 'home' && (
