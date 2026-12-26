@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="bgGlow" cx="50%" cy="38%" r="65%">
+      <stop offset="0%" stop-color="#175C46" />
+      <stop offset="55%" stop-color="#0F3D2E" />
+      <stop offset="100%" stop-color="#08241B" />
+    </radialGradient>
+    <linearGradient id="goldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F2DCA6" />
+      <stop offset="50%" stop-color="#D4AF62" />
+      <stop offset="100%" stop-color="#B18836" />
+    </linearGradient>
+    <linearGradient id="goldSoft" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#E8CE8E" stop-opacity="0.48" />
+      <stop offset="100%" stop-color="#C5A059" stop-opacity="0.16" />
+    </linearGradient>
+  </defs>
+
+  <!-- Full-bleed deep emerald background -->
+  <rect width="512" height="512" rx="108" fill="url(#bgGlow)" />
+
+  <!-- Subtle outer Islamic geometric border -->
+  <rect x="26" y="26" width="460" height="460" rx="88" fill="none" stroke="url(#goldSoft)" stroke-width="4" />
+
+  <!-- Delicate 8-point Islamic star halo behind emblem -->
+  <g transform="translate(256, 256)" fill="none" stroke="url(#goldSoft)" stroke-width="3">
+    <rect x="-126" y="-126" width="252" height="252" rx="12" />
+    <rect x="-126" y="-126" width="252" height="252" rx="12" transform="rotate(45)" />
+  </g>
+
+  <!-- Golden Crescent -->
+  <path
+    d="M 294 128
+       A 132 132 0 1 0 364 352
+       A 106 106 0 1 1 294 128 Z"
+    fill="url(#goldGrad)"
+  />
+
+  <!-- Golden 8-Point Star inside Crescent curve -->
+  <path
+    d="M 318 164
+       L 329 194
+       L 360 185
+       L 346 213
+       L 372 232
+       L 341 241
+       L 344 273
+       L 318 253
+       L 292 273
+       L 295 241
+       L 264 232
+       L 290 213
+       L 276 185
+       L 307 194 Z"
+    fill="url(#goldGrad)"
+  />
+</svg>

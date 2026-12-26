@@ -1,0 +1,1689 @@
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {
+  ArrowRight,
+  Bookmark,
+  BookmarkCheck,
+  BookOpenText,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Image as ImageIcon,
+  List,
+  Loader2,
+  Minus,
+  Moon,
+  NotebookPen,
+  Plus,
+  Search,
+  Sun,
+  Trash2,
+  Type,
+  X,
+} from 'lucide-react';
+import {
+  getJuzNameAr,
+  getWirdRangeForDay,
+  JUZ_START_PAGES,
+  SURAH_START_PAGES,
+  TOTAL_MUSHAF_PAGES,
+} from '../data/mushaf';
+import {
+  BookmarkItem,
+  KhatmaItem,
+  MushafAyah,
+  MushafPageData,
+  ReflectionNote,
+  SurahMeta,
+} from '../types';
+import {toArabicDigits} from '../utils/arabic';
+
+interface MushafReaderProps {
+  pageNumber: number;
+  onChangePage: (page: number) => void;
+  surahs: SurahMeta[];
+  bookmark: BookmarkItem | null;
+  onSaveBookmark: (bm: BookmarkItem) => void;
+  notes: ReflectionNote[];
+  onAddNote: (note: ReflectionNote) => void;
+  onDeleteNote: (noteId: string) => void;
+  activeKhatma: KhatmaItem | null;
+  onCompleteKhatmaDay: (id: string) => void;
+  openTafsirSignal: number;
+  onExitToKhatma: () => void;
+  onExitToHome?: () => void;
+}
+
+interface PageSegment {
+  surah: MushafAyah['surah'];
+  showBanner: boolean;
+  showBismillah: boolean;
+  ayahs: MushafAyah[];
+}
+
+interface FlipSnapshot {
+  pageNumber: number;
+  data: MushafPageData;
+  direction: 'next' | 'prev';
+}
+
+const BISMILLAH = 'بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ';
+const FLIP_DURATION_MS = 520;
+
+function normalizeArabicSearch(input: string): string {
+  return input
+    .replace(/[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED]/g, '')
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .trim()
+    .toLowerCase();
+}
+
+function groupPageSegments(data: MushafPageData): PageSegment[] {
+  const groups: PageSegment[] = [];
+  data.ayahs.forEach((ayah) => {
+    const last = groups[groups.length - 1];
+    if (!last || last.surah.number !== ayah.surah.number) {
+      groups.push({
+        surah: ayah.surah,
+        showBanner: ayah.numberInSurah === 1,
+        showBismillah:
+          ayah.numberInSurah === 1 &&
+          ayah.surah.number !== 1 &&
+          ayah.surah.number !== 9,
+        ayahs: [ayah],
+      });
+    } else {
+      last.ayahs.push(ayah);
+    }
+  });
+  return groups;
+}
+
+/**
+ * Dynamically estimates an optimal Mushaf font size so the full page fills the
+ * reading canvas gracefully with minimal or zero vertical scrolling.
+ */
+function computeAutoFontSize(
+  data: MushafPageData | null,
+  viewportW: number,
+  viewportH: number,
+): number {
+  if (!data || data.ayahs.length === 0) return 22;
+
+  // Opening pages (Al-Fatihah & beginning of Al-Baqarah) are spacious
+  if (data.pageNumber <= 2) {
+    return Math.min(31, Math.max(22, Math.round(viewportH / 28)));
+  }
+
+  const totalChars = data.ayahs.reduce((sum, a) => sum + a.text.length + 6, 0);
+  const segments = groupPageSegments(data);
+  const bannerCount = segments.filter((s) => s.showBanner).length;
+  const bismillahCount = segments.filter((s) => s.showBismillah).length;
+
+  // Available content area inside book sheet
+  const bookW = Math.min(viewportW - (viewportW >= 640 ? 110 : 38), 640);
+  const headerFooterReserve = 128 + bannerCount * 58 + bismillahCount * 38;
+  const availH = Math.max(300, viewportH - headerFooterReserve);
+  const area = bookW * availH;
+
+  // Empirical density model for Amiri Quranic script with tashkeel & line-height ~2.05
+  // Arabic characters with diacritics average ~0.46em effective width (including spaces)
+  const charsFactor = Math.max(220, totalChars);
+  const rawSize = Math.sqrt(area / (charsFactor * 0.46 * 2.08));
+
+  // Clamp within comfortable legible Arabic Mushaf range
+  const minSize = viewportW < 420 ? 16 : 18;
+  const maxSize = viewportW < 420 ? 25 : 30;
+  return Math.round(Math.min(maxSize, Math.max(minSize, rawSize)));
+}
+
+function readCachedPage(page: number): MushafPageData | null {
+  try {
+    const cached = localStorage.getItem(`sakinah_mushaf_page_${page}`);
+    if (cached) {
+      const parsed = JSON.parse(cached) as MushafPageData;
+      if (parsed && Array.isArray(parsed.ayahs) && parsed.ayahs.length > 0) {
+        return parsed;
+      }
+    }
+  } catch {
+    // Ignore cache read error
+  }
+  return null;
+}
+
+function getPrimaryMushafImageUrl(page: number): string {
+  const padded = String(page).padStart(3, '0');
+  return `https://android.quran.com/data/width_1260/page${padded}.png`;
+}
+
+function getBackupMushafImageUrl(page: number): string {
+  const padded = String(page).padStart(3, '0');
+  return `https://raw.githubusercontent.com/GovarJabbar/Quran-PNG/master/${padded}.png`;
+}
+
+export const MushafReader: React.FC<MushafReaderProps> = ({
+  pageNumber,
+  onChangePage,
+  surahs,
+  bookmark,
+  onSaveBookmark,
+  notes,
+  onAddNote,
+  onDeleteNote,
+  activeKhatma,
+  onCompleteKhatmaDay,
+  openTafsirSignal,
+  onExitToKhatma,
+  onExitToHome,
+}) => {
+  const [pageData, setPageData] = useState<MushafPageData | null>(() =>
+    readCachedPage(pageNumber),
+  );
+  const [loading, setLoading] = useState(() => !readCachedPage(pageNumber));
+  const [error, setError] = useState<string | null>(null);
+
+  // 3D Page flip animation state
+  const [flipSnapshot, setFlipSnapshot] = useState<FlipSnapshot | null>(null);
+  const flipTimerRef = useRef<number | null>(null);
+  const [dragOffsetPx, setDragOffsetPx] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
+
+  // Viewport size for smart auto-fit font sizing
+  const [viewport, setViewport] = useState(() => ({
+    w: typeof window !== 'undefined' ? window.innerWidth : 390,
+    h: typeof window !== 'undefined' ? window.innerHeight : 844,
+  }));
+
+  useEffect(() => {
+    const onResize = () => {
+      setViewport({w: window.innerWidth, h: window.innerHeight});
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  // Reader local visual preferences (Cream/Sepia default as requested)
+  const [paperMode, setPaperMode] = useState<'sepia' | 'night'>(() => {
+    try {
+      const saved = localStorage.getItem('sakinah_mushaf_mode');
+      if (saved === 'night' || saved === 'sepia') return saved;
+      return document.documentElement.classList.contains('dark')
+        ? 'night'
+        : 'sepia';
+    } catch {
+      return 'sepia';
+    }
+  });
+
+  const [fontMode, setFontMode] = useState<'auto' | 'manual'>(() => {
+    try {
+      return localStorage.getItem('sakinah_mushaf_font_mode') === 'manual'
+        ? 'manual'
+        : 'auto';
+    } catch {
+      return 'auto';
+    }
+  });
+
+  const [manualFontSize, setManualFontSize] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('sakinah_mushaf_font_size'));
+      return saved >= 15 && saved <= 34 ? saved : 21;
+    } catch {
+      return 21;
+    }
+  });
+
+  // High-resolution Madinah Mushaf PNG mode ('image') vs justified Uthmanic text ('text')
+  const [viewMode, setViewMode] = useState<'image' | 'text'>(() => {
+    try {
+      const saved = localStorage.getItem('sakinah_mushaf_view_mode');
+      return saved === 'text' ? 'text' : 'image';
+    } catch {
+      return 'image';
+    }
+  });
+
+  const [imgSourceMap, setImgSourceMap] = useState<
+    Record<number, 'primary' | 'backup' | 'failed'>
+  >({});
+  const [imgLoadedMap, setImgLoadedMap] = useState<Record<number, boolean>>({});
+
+  // Hidden control bar — strictly hidden during reading, revealed by center tap
+  const [controlsVisible, setControlsVisible] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+
+  // Drawers / modals
+  const [showIndexModal, setShowIndexModal] = useState(false);
+  const [indexTab, setIndexTab] = useState<'surah' | 'juz' | 'page'>('surah');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [jumpPageInput, setJumpPageInput] = useState(String(pageNumber));
+
+  const [showTafsirDrawer, setShowTafsirDrawer] = useState(false);
+  const [tafsirLoading, setTafsirLoading] = useState(false);
+  const [tafsirError, setTafsirError] = useState<string | null>(null);
+  const [tafsirMap, setTafsirMap] = useState<Record<number, string>>({});
+  const [focusedAyah, setFocusedAyah] = useState<MushafAyah | null>(null);
+
+  const [showNotesDrawer, setShowNotesDrawer] = useState(false);
+  const [noteDraft, setNoteDraft] = useState('');
+
+  // Pointer / Touch swipe gesture refs
+  const pointerStartX = useRef<number | null>(null);
+  const pointerStartY = useRef<number | null>(null);
+  const movedDuringSwipe = useRef(false);
+  const contentScrollRef = useRef<HTMLDivElement | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => setToast(null), 2400);
+  }, []);
+
+  // Lock body scroll in full-screen reading mode
+  useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      if (flipTimerRef.current) window.clearTimeout(flipTimerRef.current);
+    };
+  }, []);
+
+  const fetchPage = useCallback(
+    async (page: number, silent = false): Promise<MushafPageData | null> => {
+      const cached = readCachedPage(page);
+      if (cached) return cached;
+
+      try {
+        const res = await fetch(
+          `https://api.alquran.cloud/v1/page/${page}/quran-uthmani`,
+        );
+        if (!res.ok) throw new Error('تعذر تحميل صفحة المصحف.');
+        const json = await res.json();
+        if (json.code !== 200 || !Array.isArray(json.data?.ayahs)) {
+          throw new Error('بيانات الصفحة غير مكتملة.');
+        }
+
+        const rawAyahs = json.data.ayahs as MushafAyah[];
+        const seenSurahs = new Set<string>();
+        const surahNames: string[] = [];
+        const cleanedAyahs: MushafAyah[] = rawAyahs.map((a) => {
+          if (!seenSurahs.has(a.surah.name)) {
+            seenSurahs.add(a.surah.name);
+            surahNames.push(a.surah.name);
+          }
+          let text = a.text;
+          if (
+            a.numberInSurah === 1 &&
+            a.surah.number !== 1 &&
+            a.surah.number !== 9 &&
+            text.startsWith(BISMILLAH)
+          ) {
+            text = text.slice(BISMILLAH.length).trim();
+          }
+          return {...a, text};
+        });
+
+        const structured: MushafPageData = {
+          pageNumber: page,
+          ayahs: cleanedAyahs,
+          juzNumber: cleanedAyahs[0]?.juz || 1,
+          surahNames,
+        };
+
+        try {
+          localStorage.setItem(
+            `sakinah_mushaf_page_${page}`,
+            JSON.stringify(structured),
+          );
+        } catch {
+          // Ignore quota exceeded
+        }
+        return structured;
+      } catch (err) {
+        if (!silent) throw err;
+        return null;
+      }
+    },
+    [],
+  );
+
+  // Load current page & silently prefetch both neighbors for instant 3D flips
+  useEffect(() => {
+    let active = true;
+    const cached = readCachedPage(pageNumber);
+    if (cached) {
+      setPageData(cached);
+      setLoading(false);
+      setError(null);
+    } else {
+      setLoading(true);
+      setError(null);
+    }
+    setJumpPageInput(String(pageNumber));
+    setFocusedAyah(null);
+    if (contentScrollRef.current) {
+      contentScrollRef.current.scrollTop = 0;
+    }
+
+    fetchPage(pageNumber)
+      .then((res) => {
+        if (!active) return;
+        if (res) {
+          setPageData(res);
+          if (pageNumber < TOTAL_MUSHAF_PAGES) {
+            fetchPage(pageNumber + 1, true).catch(() => {});
+          }
+          if (pageNumber > 1) {
+            fetchPage(pageNumber - 1, true).catch(() => {});
+          }
+        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        setError(
+          err instanceof Error ? err.message : 'تعذر الاتصال بخدمة المصحف.',
+        );
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [pageNumber, fetchPage]);
+
+  // Open Tafsir drawer when requested from a Tadabbur Khatma card
+  useEffect(() => {
+    if (openTafsirSignal > 0) {
+      setShowTafsirDrawer(true);
+    }
+  }, [openTafsirSignal]);
+
+  // Fetch Tafsir Al-Muyassar when drawer opens
+  useEffect(() => {
+    if (!showTafsirDrawer) return;
+    let active = true;
+    setTafsirLoading(true);
+    setTafsirError(null);
+
+    const cacheKey = `sakinah_tafsir_page_${pageNumber}`;
+    try {
+      const cached = localStorage.getItem(cacheKey);
+      if (cached) {
+        setTafsirMap(JSON.parse(cached));
+        setTafsirLoading(false);
+        return;
+      }
+    } catch {
+      // Ignore
+    }
+
+    fetch(`https://api.alquran.cloud/v1/page/${pageNumber}/ar.muyassar`)
+      .then((r) => {
+        if (!r.ok) throw new Error('تعذر جلب التفسير الميسر.');
+        return r.json();
+      })
+      .then((json) => {
+        if (!active) return;
+        const map: Record<number, string> = {};
+        if (Array.isArray(json?.data?.ayahs)) {
+          json.data.ayahs.forEach((a: {number: number; text: string}) => {
+            map[a.number] = a.text;
+          });
+        }
+        setTafsirMap(map);
+        try {
+          localStorage.setItem(cacheKey, JSON.stringify(map));
+        } catch {
+          // Ignore
+        }
+      })
+      .catch((err) => {
+        if (active) {
+          setTafsirError(
+            err instanceof Error ? err.message : 'تعذر تحميل التفسير.',
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setTafsirLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [showTafsirDrawer, pageNumber]);
+
+  const flipToPage = useCallback(
+    (targetPage: number, direction: 'next' | 'prev') => {
+      const safe = Math.min(TOTAL_MUSHAF_PAGES, Math.max(1, targetPage));
+      if (safe === pageNumber) return;
+
+      if (pageData) {
+        setFlipSnapshot({
+          pageNumber,
+          data: pageData,
+          direction,
+        });
+        if (flipTimerRef.current) window.clearTimeout(flipTimerRef.current);
+        flipTimerRef.current = window.setTimeout(() => {
+          setFlipSnapshot(null);
+        }, FLIP_DURATION_MS + 40);
+      }
+
+      onChangePage(safe);
+    },
+    [pageNumber, pageData, onChangePage],
+  );
+
+  const goToNextPage = useCallback(() => {
+    if (pageNumber < TOTAL_MUSHAF_PAGES) {
+      flipToPage(pageNumber + 1, 'next');
+    }
+  }, [pageNumber, flipToPage]);
+
+  const goToPrevPage = useCallback(() => {
+    if (pageNumber > 1) {
+      flipToPage(pageNumber - 1, 'prev');
+    }
+  }, [pageNumber, flipToPage]);
+
+  // Keyboard navigation & Escape handler
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement
+      ) {
+        return;
+      }
+      if (e.key === 'Escape') {
+        if (showIndexModal) setShowIndexModal(false);
+        else if (showTafsirDrawer) setShowTafsirDrawer(false);
+        else if (showNotesDrawer) setShowNotesDrawer(false);
+        else if (controlsVisible) setControlsVisible(false);
+        else onExitToKhatma();
+        return;
+      }
+      if (showIndexModal || showTafsirDrawer || showNotesDrawer) return;
+      if (e.key === 'ArrowLeft') {
+        goToNextPage();
+      } else if (e.key === 'ArrowRight') {
+        goToPrevPage();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    goToNextPage,
+    goToPrevPage,
+    showIndexModal,
+    showTafsirDrawer,
+    showNotesDrawer,
+    controlsVisible,
+    onExitToKhatma,
+  ]);
+
+  // Interactive swipe gesture with live 3D drag tilt
+  const handleTouchStart = (e: React.TouchEvent) => {
+    pointerStartX.current = e.touches[0].clientX;
+    pointerStartY.current = e.touches[0].clientY;
+    movedDuringSwipe.current = false;
+    setIsDragging(false);
+  };
+
+  const handleTouchMove = (e: React.TouchEvent) => {
+    if (pointerStartX.current === null || pointerStartY.current === null) return;
+    const dx = e.touches[0].clientX - pointerStartX.current;
+    const dy = e.touches[0].clientY - pointerStartY.current;
+    if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.15) {
+      movedDuringSwipe.current = true;
+      setIsDragging(true);
+      setDragOffsetPx(Math.max(-130, Math.min(130, dx)));
+    }
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent) => {
+    if (pointerStartX.current === null || pointerStartY.current === null) return;
+    const dx = e.changedTouches[0].clientX - pointerStartX.current;
+    const dy = e.changedTouches[0].clientY - pointerStartY.current;
+    pointerStartX.current = null;
+    pointerStartY.current = null;
+    setIsDragging(false);
+    setDragOffsetPx(0);
+
+    if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+      // Arabic RTL Mushaf: drag to the right opens NEXT page, drag to the left goes to PREVIOUS page
+      if (dx > 0) {
+        goToNextPage();
+      } else {
+        goToPrevPage();
+      }
+    }
+  };
+
+  // Edge / Center Tap handling on the Mushaf page
+  const handlePageClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (movedDuringSwipe.current) {
+      movedDuringSwipe.current = false;
+      return;
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    const relX = (e.clientX - rect.left) / rect.width;
+
+    // Left 18% turns forward (Arabic RTL book), Right 18% turns back, Center toggles bar
+    if (relX < 0.17) {
+      goToNextPage();
+    } else if (relX > 0.83) {
+      goToPrevPage();
+    } else {
+      setControlsVisible((v) => !v);
+    }
+  };
+
+  const togglePaperMode = () => {
+    setPaperMode((prev) => {
+      const next = prev === 'sepia' ? 'night' : 'sepia';
+      try {
+        localStorage.setItem('sakinah_mushaf_mode', next);
+      } catch {
+        // Ignore
+      }
+      return next;
+    });
+  };
+
+  const adjustFontSize = (delta: number) => {
+    const base = fontMode === 'auto' ? autoFontSize : manualFontSize;
+    const next = Math.min(34, Math.max(15, base + delta));
+    setFontMode('manual');
+    setManualFontSize(next);
+    try {
+      localStorage.setItem('sakinah_mushaf_font_mode', 'manual');
+      localStorage.setItem('sakinah_mushaf_font_size', String(next));
+    } catch {
+      // Ignore
+    }
+  };
+
+  const toggleViewMode = () => {
+    setViewMode((prev) => {
+      const next = prev === 'image' ? 'text' : 'image';
+      try {
+        localStorage.setItem('sakinah_mushaf_view_mode', next);
+      } catch {
+        // Ignore
+      }
+      showToast(
+        next === 'image'
+          ? 'تم التبديل إلى صور مصحف المدينة عالية الدقة'
+          : 'تم التبديل إلى النص العثماني المضبوط',
+      );
+      return next;
+    });
+  };
+
+  // Preload adjacent Madinah Mushaf page images silently for zero-flicker 3D flips
+  useEffect(() => {
+    if (viewMode !== 'image') return;
+    [pageNumber + 1, pageNumber - 1].forEach((p) => {
+      if (p >= 1 && p <= TOTAL_MUSHAF_PAGES) {
+        const img = new Image();
+        img.src =
+          imgSourceMap[p] === 'backup'
+            ? getBackupMushafImageUrl(p)
+            : getPrimaryMushafImageUrl(p);
+      }
+    });
+  }, [pageNumber, viewMode, imgSourceMap]);
+
+  const resetAutoFontSize = () => {
+    setFontMode('auto');
+    try {
+      localStorage.setItem('sakinah_mushaf_font_mode', 'auto');
+    } catch {
+      // Ignore
+    }
+    showToast('تم تفعيل الضبط التلقائي لحجم الخط');
+  };
+
+  const handleBookmarkPage = () => {
+    if (!pageData || pageData.ayahs.length === 0) return;
+    const firstAyah = focusedAyah || pageData.ayahs[0];
+    onSaveBookmark({
+      surahNumber: firstAyah.surah.number,
+      surahName: firstAyah.surah.name,
+      ayahNumber: firstAyah.numberInSurah,
+      pageNumber,
+      ayahTextPreview: firstAyah.text.slice(0, 72),
+      savedAt: new Date().toLocaleDateString('ar-EG'),
+    });
+    showToast(`تم حفظ العلامة المرجعية · صفحة ${toArabicDigits(pageNumber)}`);
+  };
+
+  const handleSaveNote = (e: React.FormEvent) => {
+    e.preventDefault();
+    const text = noteDraft.trim();
+    if (!text || !pageData) return;
+    const targetAyah = focusedAyah || pageData.ayahs[0];
+    onAddNote({
+      id: `note_${Date.now()}`,
+      pageNumber,
+      surahName: targetAyah?.surah.name || pageData.surahNames[0] || '',
+      ayahNumber: focusedAyah?.numberInSurah,
+      text,
+      updatedAt: new Date().toLocaleDateString('ar-EG'),
+    });
+    setNoteDraft('');
+    showToast('تم حفظ ملاحظتك وتدبرك بنجاح');
+  };
+
+  const isCurrentPageBookmarked = bookmark?.pageNumber === pageNumber;
+  const pageNotes = useMemo(
+    () => notes.filter((n) => n.pageNumber === pageNumber),
+    [notes, pageNumber],
+  );
+
+  // Active Khatma daily Wird range check
+  const activeWirdRange = useMemo(() => {
+    if (!activeKhatma || activeKhatma.completedDays >= activeKhatma.totalDays)
+      return null;
+    const activeDay = Math.min(activeKhatma.totalDays, activeKhatma.currentDay);
+    return {
+      day: activeDay,
+      ...getWirdRangeForDay(
+        activeKhatma.startPage,
+        activeKhatma.totalDays,
+        activeDay,
+        activeKhatma.pagesPerDay,
+      ),
+    };
+  }, [activeKhatma]);
+
+  const isInsideWird =
+    activeWirdRange &&
+    pageNumber >= activeWirdRange.fromPage &&
+    pageNumber <= activeWirdRange.toPage;
+  const isLastWirdPage = activeWirdRange && pageNumber === activeWirdRange.toPage;
+
+  // Filtered surahs for jump index modal
+  const filteredSurahs = useMemo(() => {
+    const q = normalizeArabicSearch(searchQuery);
+    if (!q) return surahs;
+    return surahs.filter(
+      (s) =>
+        normalizeArabicSearch(s.name).includes(q) ||
+        s.englishName.toLowerCase().includes(q) ||
+        String(s.number) === q,
+    );
+  }, [surahs, searchQuery]);
+
+  const autoFontSize = useMemo(
+    () => computeAutoFontSize(pageData, viewport.w, viewport.h),
+    [pageData, viewport.w, viewport.h],
+  );
+  const activeFontSize = fontMode === 'auto' ? autoFontSize : manualFontSize;
+
+  const isNight = paperMode === 'night';
+
+  const handleJumpPageSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const num = Number(jumpPageInput);
+    if (num >= 1 && num <= TOTAL_MUSHAF_PAGES) {
+      const target = Math.round(num);
+      flipToPage(target, target > pageNumber ? 'next' : 'prev');
+      setShowIndexModal(false);
+      setControlsVisible(false);
+    }
+  };
+
+  // Reusable authentic Mushaf sheet renderer (used for active page AND 3D flipping snapshot)
+  const renderPageSheet = (
+    sheetPageNum: number,
+    sheetData: MushafPageData | null,
+    isSnapshot = false,
+  ) => {
+    const sheetIsOdd = sheetPageNum % 2 === 1;
+    const sheetSegments = sheetData ? groupPageSegments(sheetData) : [];
+    const sheetBookmarked = bookmark?.pageNumber === sheetPageNum;
+    const sheetFontSize =
+      fontMode === 'auto'
+        ? computeAutoFontSize(sheetData, viewport.w, viewport.h)
+        : manualFontSize;
+
+    const spineClass = isNight
+      ? sheetIsOdd
+        ? 'mushaf-spine-right-night'
+        : 'mushaf-spine-left-night'
+      : sheetIsOdd
+        ? 'mushaf-spine-right-sepia'
+        : 'mushaf-spine-left-sepia';
+
+    const depthClass = isNight
+      ? sheetIsOdd
+        ? 'mushaf-book-depth-night-odd'
+        : 'mushaf-book-depth-night-even'
+      : sheetIsOdd
+        ? 'mushaf-book-depth-sepia-odd'
+        : 'mushaf-book-depth-sepia-even';
+
+    return (
+      <div
+        className={`relative flex h-full w-full flex-col justify-between overflow-hidden rounded-[18px] border px-4 py-3.5 sm:rounded-[20px] sm:px-9 sm:py-5 ${depthClass} ${
+          isNight
+            ? 'mushaf-paper-night border-[#C5A059]/32 text-[#ECEFE9]'
+            : 'mushaf-paper-sepia border-[#C9B38A]/75 text-[#1F1A12]'
+        }`}
+      >
+        {/* Inner Spine Binding Shadow (تجليد الكتاب) */}
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-y-0 z-10 w-16 sm:w-20 ${spineClass} ${
+            sheetIsOdd ? 'right-0' : 'left-0'
+          }`}
+        />
+
+        {/* Delicate Islamic geometric corner marks */}
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute right-2.5 top-2.5 z-10 h-3 w-3 border-r-2 border-t-2 border-[#C5A059]/55"
+        />
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute left-2.5 top-2.5 z-10 h-3 w-3 border-l-2 border-t-2 border-[#C5A059]/55"
+        />
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute bottom-2.5 right-2.5 z-10 h-3 w-3 border-b-2 border-r-2 border-[#C5A059]/55"
+        />
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute bottom-2.5 left-2.5 z-10 h-3 w-3 border-b-2 border-l-2 border-[#C5A059]/55"
+        />
+
+        {/* Bookmark satin ribbon hanging from top edge */}
+        {sheetBookmarked && (
+          <div
+            aria-label="صفحة محفوظة بعلامة مرجعية"
+            className="pointer-events-none absolute left-7 top-0 z-20 h-7 w-3.5 rounded-b-[3px] bg-gradient-to-b from-[#B28735] to-[#D9BB7C] shadow-sm"
+          />
+        )}
+
+        {/* Top Header: Decorative Islamic Bordered Ribbon with Surah Name & Juz */}
+        <header
+          className={`mushaf-header-ribbon relative z-10 flex shrink-0 items-center justify-between px-3 py-1.5 text-xs sm:px-4 sm:py-2 sm:text-sm ${
+            isNight
+              ? 'bg-[#122720]/55 text-[#E5CA8E]'
+              : 'bg-[#F4ECDA]/70 text-[#4F3C1C]'
+          }`}
+        >
+          <span className="font-quran truncate text-[15px] font-bold sm:text-base">
+            {sheetData ? sheetData.surahNames.join(' · ') : '...'}
+          </span>
+          <span
+            aria-hidden="true"
+            className="mx-2 hidden h-1.5 w-1.5 rotate-45 bg-[#C5A059]/70 sm:inline-block"
+          />
+          <span className="font-quran shrink-0 text-[15px] font-bold sm:text-base">
+            {sheetData ? getJuzNameAr(sheetData.juzNumber) : ''}
+          </span>
+        </header>
+
+        {/* Center Page Body: High-Res Madinah Mushaf Image OR Justified 15-Line Uthmanic Text */}
+        {(() => {
+          const imgStage = imgSourceMap[sheetPageNum] ?? 'primary';
+          const useImage = viewMode === 'image' && imgStage !== 'failed';
+          const imgUrl =
+            imgStage === 'backup'
+              ? getBackupMushafImageUrl(sheetPageNum)
+              : getPrimaryMushafImageUrl(sheetPageNum);
+          const isImgReady = Boolean(imgLoadedMap[sheetPageNum]);
+
+          if (useImage) {
+            return (
+              <div className="relative z-10 flex min-h-0 flex-1 items-center justify-center overflow-hidden py-1 sm:py-1.5">
+                {!isImgReady && !isSnapshot && (
+                  <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 text-xs opacity-65">
+                    <Loader2 className="h-6 w-6 animate-spin text-[#C5A059]" />
+                    <span>جارٍ تحميل صفحة المصحف...</span>
+                  </div>
+                )}
+                <img
+                  src={imgUrl}
+                  alt={`صفحة ${toArabicDigits(sheetPageNum)} من المصحف الشريف`}
+                  draggable={false}
+                  decoding="async"
+                  onLoad={() =>
+                    setImgLoadedMap((prev) =>
+                      prev[sheetPageNum]
+                        ? prev
+                        : {...prev, [sheetPageNum]: true},
+                    )
+                  }
+                  onError={() => {
+                    setImgSourceMap((prev) => {
+                      const cur = prev[sheetPageNum] ?? 'primary';
+                      const next = cur === 'primary' ? 'backup' : 'failed';
+                      return {...prev, [sheetPageNum]: next};
+                    });
+                  }}
+                  className={`h-full max-h-full w-auto max-w-full object-contain transition-opacity duration-200 ${
+                    isNight ? 'mushaf-img-night' : 'mushaf-img-light'
+                  } ${isImgReady || isSnapshot ? 'opacity-100' : 'opacity-0'}`}
+                />
+              </div>
+            );
+          }
+
+          return (
+            <div
+              ref={!isSnapshot ? contentScrollRef : undefined}
+              className="relative z-10 flex min-h-0 flex-1 flex-col justify-between overflow-y-auto px-1 py-2.5 sm:px-2 sm:py-3"
+            >
+              {!isSnapshot && loading ? (
+                <div className="flex flex-1 flex-col items-center justify-center gap-3 py-16 text-sm opacity-70">
+                  <Loader2 className="h-6 w-6 animate-spin text-[#C5A059]" />
+                  <span>جارٍ فتح الصفحة {toArabicDigits(sheetPageNum)}...</span>
+                </div>
+              ) : !isSnapshot && error ? (
+                <div className="flex flex-1 flex-col items-center justify-center space-y-3 py-12 text-center">
+                  <p className="text-sm">{error}</p>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      fetchPage(sheetPageNum)
+                        .then((d) => d && setPageData(d))
+                        .catch(() => {});
+                    }}
+                    className="rounded-xl bg-[#0B3B2E] px-4 py-2 text-xs font-medium text-white dark:bg-[#C5A059] dark:text-[#071310]"
+                  >
+                    إعادة المحاولة
+                  </button>
+                </div>
+              ) : (
+                <div className="my-auto w-full space-y-3">
+                  {sheetSegments.map((seg) => (
+                    <div
+                      key={`${sheetPageNum}-${seg.surah.number}-${seg.ayahs[0]?.number}`}
+                      className="w-full"
+                    >
+                      {/* Ornamental Surah Banner */}
+                      {seg.showBanner && (
+                        <div
+                          className={`mushaf-header-ribbon mx-auto mb-2.5 w-full rounded-lg px-4 py-1.5 text-center ${
+                            isNight
+                              ? 'bg-[#123027]/75 text-[#F3E6C9]'
+                              : 'bg-gradient-to-l from-[#EFE4CB]/70 via-[#FFFDF7] to-[#EFE4CB]/70 text-[#0B3B2E]'
+                          }`}
+                        >
+                          <p className="font-quran text-lg font-bold sm:text-xl">
+                            {seg.surah.name}
+                          </p>
+                        </div>
+                      )}
+
+                      {/* Bismillah */}
+                      {seg.showBismillah && (
+                        <p
+                          className={`font-mushaf mb-2 text-center ${
+                            isNight ? 'text-[#EED9A5]' : 'text-[#241B10]'
+                          }`}
+                          style={{
+                            fontSize: `${Math.max(17, sheetFontSize - 1)}px`,
+                            lineHeight: 1.9,
+                          }}
+                        >
+                          {BISMILLAH}
+                        </p>
+                      )}
+
+                      {/* Justified Full-Width 15-Line Uthmanic Mushaf Script */}
+                      <p
+                        dir="rtl"
+                        className={`font-mushaf w-full ${
+                          isNight ? 'text-[#F1F3EE]' : 'text-[#18130C]'
+                        }`}
+                        style={{
+                          fontSize: `${sheetFontSize}px`,
+                          lineHeight: sheetPageNum <= 2 ? 2.35 : 2.12,
+                          textAlign: 'justify',
+                          textAlignLast: 'center',
+                          wordSpacing: '0.02em',
+                        }}
+                      >
+                        {seg.ayahs.map((ayah) => {
+                          const isBookmarkedAyah =
+                            bookmark?.pageNumber === sheetPageNum &&
+                            bookmark?.surahNumber === ayah.surah.number &&
+                            bookmark?.ayahNumber === ayah.numberInSurah;
+                          const isFocused =
+                            !isSnapshot && focusedAyah?.number === ayah.number;
+                          return (
+                            <span
+                              key={ayah.number}
+                              onClick={
+                                isSnapshot
+                                  ? undefined
+                                  : (e) => {
+                                      e.stopPropagation();
+                                      setFocusedAyah((prev) =>
+                                        prev?.number === ayah.number
+                                          ? null
+                                          : ayah,
+                                      );
+                                      setControlsVisible((v) =>
+                                        focusedAyah?.number === ayah.number
+                                          ? !v
+                                          : true,
+                                      );
+                                    }
+                              }
+                              className={`cursor-pointer rounded px-0.5 transition-colors ${
+                                isFocused
+                                  ? 'bg-[#C5A059]/28'
+                                  : isBookmarkedAyah
+                                    ? isNight
+                                      ? 'bg-[#0F513E]/60'
+                                      : 'bg-[#EED9A5]/58'
+                                    : 'hover:bg-[#C5A059]/10'
+                              }`}
+                            >
+                              {ayah.text}{' '}
+                              <span
+                                className={`inline-block whitespace-nowrap text-[0.78em] ${
+                                  isNight ? 'text-[#D9BB7C]' : 'text-[#9A722B]'
+                                }`}
+                              >
+                                ﴿{toArabicDigits(ayah.numberInSurah)}﴾
+                              </span>{' '}
+                            </span>
+                          );
+                        })}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })()}
+
+        {/* Pure Centered Ornamental Page Number Footer (Swipe or tap edges to turn) */}
+        <footer
+          className={`relative z-10 flex shrink-0 items-center justify-center border-t pt-1.5 sm:pt-2 ${
+            isNight
+              ? 'border-[#C5A059]/22 text-[#D9BB7C]'
+              : 'border-[#B99E6B]/40 text-[#5C4823]'
+          }`}
+        >
+          <span className="font-quran flex items-center gap-2 text-sm font-bold tabular-nums sm:text-[15px]">
+            <span className="h-px w-5 bg-current opacity-35" aria-hidden="true" />
+            <span>{toArabicDigits(sheetPageNum)}</span>
+            <span className="h-px w-5 bg-current opacity-35" aria-hidden="true" />
+          </span>
+        </footer>
+      </div>
+    );
+  };
+
+  // Subtle live 3D drag tilt transform while finger moves horizontally
+  const liveDragRotateDeg = isDragging ? (dragOffsetPx / 130) * 14 : 0;
+  const liveDragStyle: React.CSSProperties = isDragging
+    ? {
+        transform: `rotateY(${liveDragRotateDeg}deg) scale(0.992)`,
+        transformOrigin: dragOffsetPx >= 0 ? 'right center' : 'left center',
+        transition: 'none',
+      }
+    : {
+        transform: 'rotateY(0deg) scale(1)',
+        transition: 'transform 220ms cubic-bezier(0.22, 0.61, 0.36, 1)',
+      };
+
+  return (
+    <div
+      dir="rtl"
+      className={`fixed inset-0 z-40 flex h-[100dvh] w-full flex-col items-center justify-center overflow-hidden select-none transition-colors duration-300 ${
+        isNight ? 'bg-[#050D0B]' : 'bg-[#E5DBCA]'
+      }`}
+    >
+      {/* Subtle toast feedback */}
+      {toast && (
+        <div className="fixed left-1/2 top-5 z-[60] -translate-x-1/2 whitespace-nowrap rounded-full border border-[#C5A059]/40 bg-[#0B3B2E] px-5 py-2 text-xs font-medium text-[#F3E6C9] shadow-lg dark:bg-[#C5A059] dark:text-[#071310]">
+          {toast}
+        </div>
+      )}
+
+      {/* Subtle Active Khatma complete button only on the last page of today's Wird */}
+      {activeWirdRange && activeKhatma && isLastWirdPage && (
+        <button
+          type="button"
+          onClick={() => {
+            onCompleteKhatmaDay(activeKhatma.id);
+            showToast('ما شاء الله! تم إتمام ورد اليوم والانتقال للورد التالي');
+          }}
+          className="fixed right-4 top-4 z-50 flex min-h-[36px] items-center gap-1.5 rounded-full border border-[#C5A059]/50 bg-[#0B3B2E]/92 px-3.5 text-xs font-medium text-[#F3E6C9] shadow-md backdrop-blur-sm transition-transform hover:scale-105"
+        >
+          <Check className="h-3.5 w-3.5 text-[#D9BB7C]" />
+          <span>إتمام ورد اليوم</span>
+        </button>
+      )}
+
+      {/* Full-Height 3D Realistic Book Stage */}
+      <div className="mushaf-stage-3d relative flex h-full w-full max-w-[780px] items-center justify-center px-2 py-2 sm:px-6 sm:py-3">
+        {/* Whisper-quiet side navigation buttons on tablet/desktop */}
+        <button
+          type="button"
+          onClick={goToPrevPage}
+          disabled={pageNumber <= 1}
+          aria-label="الصفحة السابقة"
+          className={`hidden h-12 w-10 shrink-0 items-center justify-center rounded-full transition-opacity disabled:opacity-15 sm:flex sm:ml-3 ${
+            controlsVisible ? 'opacity-90' : 'opacity-25 hover:opacity-85'
+          } ${isNight ? 'text-[#D9BB7C]' : 'text-[#5C4823]'}`}
+        >
+          <ChevronRight className="h-6 w-6" />
+        </button>
+
+        {/* Active Book Page Wrapper with 3D Layers */}
+        <div
+          onTouchStart={handleTouchStart}
+          onTouchMove={handleTouchMove}
+          onTouchEnd={handleTouchEnd}
+          onClick={handlePageClick}
+          className="relative h-full w-full max-w-[660px] flex-1"
+          style={{transformStyle: 'preserve-3d'}}
+        >
+          {/* Current incoming page underneath */}
+          <div
+            key={`page-${pageNumber}`}
+            style={liveDragStyle}
+            className={`relative h-full w-full ${
+              flipSnapshot ? 'mushaf-under-reveal' : ''
+            }`}
+          >
+            {renderPageSheet(pageNumber, pageData, false)}
+
+            {/* Dynamic shadow overlay while user drags with finger */}
+            {isDragging && Math.abs(dragOffsetPx) > 8 && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 z-20 rounded-[18px] sm:rounded-[20px]"
+                style={{
+                  background:
+                    dragOffsetPx > 0
+                      ? `linear-gradient(to left, rgba(40,28,12,${Math.min(0.24, Math.abs(dragOffsetPx) / 500)}), transparent 55%)`
+                      : `linear-gradient(to right, rgba(40,28,12,${Math.min(0.24, Math.abs(dragOffsetPx) / 500)}), transparent 55%)`,
+                }}
+              />
+            )}
+          </div>
+
+          {/* 3D Flipping Outgoing Page Layer */}
+          {flipSnapshot && (
+            <div
+              key={`flip-${flipSnapshot.pageNumber}-${flipSnapshot.direction}`}
+              aria-hidden="true"
+              className={`pointer-events-none absolute inset-0 z-30 ${
+                flipSnapshot.direction === 'next'
+                  ? 'mushaf-flip-next-out'
+                  : 'mushaf-flip-prev-out'
+              }`}
+            >
+              {renderPageSheet(
+                flipSnapshot.pageNumber,
+                flipSnapshot.data,
+                true,
+              )}
+
+              {/* Moving crease shadow across the turning sheet */}
+              <div
+                className={`pointer-events-none absolute inset-0 rounded-[18px] sm:rounded-[20px] ${
+                  flipSnapshot.direction === 'next'
+                    ? 'mushaf-curl-shadow-next'
+                    : 'mushaf-curl-shadow-prev'
+                }`}
+                style={{
+                  background:
+                    flipSnapshot.direction === 'next'
+                      ? 'linear-gradient(to left, rgba(32,22,8,0.34), rgba(32,22,8,0.08) 45%, transparent 75%)'
+                      : 'linear-gradient(to right, rgba(32,22,8,0.34), rgba(32,22,8,0.08) 45%, transparent 75%)',
+                }}
+              />
+            </div>
+          )}
+        </div>
+
+        <button
+          type="button"
+          onClick={goToNextPage}
+          disabled={pageNumber >= TOTAL_MUSHAF_PAGES}
+          aria-label="الصفحة التالية"
+          className={`hidden h-12 w-10 shrink-0 items-center justify-center rounded-full transition-opacity disabled:opacity-15 sm:flex sm:mr-3 ${
+            controlsVisible ? 'opacity-90' : 'opacity-25 hover:opacity-85'
+          } ${isNight ? 'text-[#D9BB7C]' : 'text-[#5C4823]'}`}
+        >
+          <ChevronLeft className="h-6 w-6" />
+        </button>
+      </div>
+
+      {/* Slim Bottom Tap-to-Toggle Control Bar (Strictly Hidden Until Tapped) */}
+      {controlsVisible && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          role="toolbar"
+          aria-label="أدوات المصحف"
+          className="mushaf-bar-enter pb-safe fixed bottom-3 left-1/2 z-50 w-[calc(100%-20px)] max-w-2xl rounded-2xl border border-[#C5A059]/40 bg-[#0B3B2E]/96 px-2.5 py-2 text-white shadow-2xl backdrop-blur-md"
+        >
+          {/* Optional selected ayah or active Khatma meta strip */}
+          {(focusedAyah || (activeWirdRange && activeKhatma && isInsideWird)) && (
+            <div className="mb-1.5 flex items-center justify-between gap-2 border-b border-white/12 px-2 pb-1.5 text-[11px] text-[#F3E6C9]">
+              <span className="truncate">
+                {focusedAyah
+                  ? `${focusedAyah.surah.name} · آية ${toArabicDigits(focusedAyah.numberInSurah)}`
+                  : `${activeKhatma?.title} · ورد اليوم ${toArabicDigits(activeWirdRange?.day || 1)} (ص ${toArabicDigits(activeWirdRange?.fromPage || 1)}–${toArabicDigits(activeWirdRange?.toPage || 1)})`}
+              </span>
+              {focusedAyah ? (
+                <button
+                  type="button"
+                  onClick={() => setFocusedAyah(null)}
+                  className="shrink-0 text-white/75 hover:text-white"
+                >
+                  إلغاء
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onExitToKhatma}
+                  className="shrink-0 text-[#D9BB7C] hover:underline"
+                >
+                  الختمات
+                </button>
+              )}
+            </div>
+          )}
+
+          <div className="flex items-center justify-between gap-1 overflow-x-auto">
+            {/* Exit / Return button to show app header, bottom nav & AI button again */}
+            <button
+              type="button"
+              onClick={onExitToKhatma}
+              title="العودة لقوائم التطبيق"
+              className="flex min-h-[40px] shrink-0 items-center gap-1 rounded-xl bg-white/10 px-2.5 text-[11px] font-medium text-[#F3E6C9] transition-colors hover:bg-white/20 sm:text-xs"
+            >
+              <ArrowRight className="h-3.5 w-3.5 text-[#D9BB7C]" />
+              <span>عودة</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowIndexModal(true)}
+              className="flex min-h-[40px] shrink-0 items-center gap-1 rounded-xl px-2.5 text-[11px] font-medium transition-colors hover:bg-white/12 sm:text-xs"
+            >
+              <List className="h-4 w-4 text-[#D9BB7C]" />
+              <span>السور</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleBookmarkPage}
+              className="flex min-h-[40px] shrink-0 items-center gap-1 rounded-xl px-2.5 text-[11px] font-medium transition-colors hover:bg-white/12 sm:text-xs"
+            >
+              {isCurrentPageBookmarked ? (
+                <BookmarkCheck className="h-4 w-4 text-[#D9BB7C]" />
+              ) : (
+                <Bookmark className="h-4 w-4 text-[#D9BB7C]" />
+              )}
+              <span>{isCurrentPageBookmarked ? 'محفوظة' : 'علامة'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowTafsirDrawer(true)}
+              className="flex min-h-[40px] shrink-0 items-center gap-1 rounded-xl px-2.5 text-[11px] font-medium transition-colors hover:bg-white/12 sm:text-xs"
+            >
+              <BookOpenText className="h-4 w-4 text-[#D9BB7C]" />
+              <span>التفسير</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowNotesDrawer(true)}
+              className="flex min-h-[40px] shrink-0 items-center gap-1 rounded-xl px-2.5 text-[11px] font-medium transition-colors hover:bg-white/12 sm:text-xs"
+            >
+              <NotebookPen className="h-4 w-4 text-[#D9BB7C]" />
+              <span>
+                تدبرات{pageNotes.length > 0 ? ` (${toArabicDigits(pageNotes.length)})` : ''}
+              </span>
+            </button>
+
+            {/* Toggle between high-res Madinah Mushaf images and justified Uthmanic text */}
+            <button
+              type="button"
+              onClick={toggleViewMode}
+              title={
+                viewMode === 'image'
+                  ? 'التبديل إلى النص العثماني المضبوط'
+                  : 'التبديل إلى صور مصحف المدينة عالية الدقة'
+              }
+              className="flex min-h-[40px] shrink-0 items-center gap-1 rounded-xl border border-[#C5A059]/25 bg-white/6 px-2.5 text-[11px] font-medium text-[#F3E6C9] transition-colors hover:bg-white/15 sm:text-xs"
+            >
+              {viewMode === 'image' ? (
+                <>
+                  <Type className="h-3.5 w-3.5 text-[#D9BB7C]" />
+                  <span>نص</span>
+                </>
+              ) : (
+                <>
+                  <ImageIcon className="h-3.5 w-3.5 text-[#D9BB7C]" />
+                  <span>صور</span>
+                </>
+              )}
+            </button>
+
+            {/* Font size control (only needed in justified Uthmanic text mode) */}
+            {viewMode === 'text' && (
+              <div className="flex shrink-0 items-center gap-0.5 border-r border-white/15 pr-1">
+                <button
+                  type="button"
+                  onClick={() => adjustFontSize(-2)}
+                  aria-label="تصغير الخط"
+                  className="flex min-h-[36px] min-w-[30px] items-center justify-center rounded-lg hover:bg-white/12"
+                >
+                  <Minus className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={resetAutoFontSize}
+                  title="إعادة الضبط التلقائي لحجم الخط"
+                  className={`min-h-[32px] whitespace-nowrap rounded-md px-1.5 text-[10px] font-medium transition-colors ${
+                    fontMode === 'auto'
+                      ? 'bg-[#C5A059]/25 text-[#F3E6C9]'
+                      : 'text-white/75 hover:bg-white/10'
+                  }`}
+                >
+                  {fontMode === 'auto' ? 'تلقائي' : toArabicDigits(activeFontSize)}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => adjustFontSize(2)}
+                  aria-label="تكبير الخط"
+                  className="flex min-h-[36px] min-w-[30px] items-center justify-center rounded-lg hover:bg-white/12"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={togglePaperMode}
+              aria-label={isNight ? 'وضع ورق المصحف' : 'الوضع الليلي للمصحف'}
+              className="flex min-h-[40px] min-w-[38px] shrink-0 items-center justify-center rounded-xl hover:bg-white/12"
+            >
+              {isNight ? (
+                <Sun className="h-4 w-4 text-[#D9BB7C]" />
+              ) : (
+                <Moon className="h-4 w-4 text-[#D9BB7C]" />
+              )}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Search Surah / Juz / Page Modal */}
+      {showIndexModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="فهرس المصحف الشريف"
+          onClick={() => setShowIndexModal(false)}
+          className="fixed inset-0 z-[60] flex items-end justify-center bg-black/55 backdrop-blur-xs sm:items-center sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[84vh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl bg-white shadow-xl sm:rounded-3xl dark:bg-[#0E211C]"
+          >
+            <div className="flex items-center justify-between border-b border-[#0F513E]/10 px-5 py-4 dark:border-[#C5A059]/15">
+              <div className="flex items-center gap-3">
+                <h3 className="text-base font-semibold text-[#0B3B2E] dark:text-[#EAF0EC]">
+                  الانتقال السريع في المصحف
+                </h3>
+                {onExitToHome && (
+                  <button
+                    type="button"
+                    onClick={onExitToHome}
+                    className="rounded-lg bg-[#0B3B2E]/8 px-2.5 py-1 text-[11px] font-medium text-[#0B3B2E] hover:bg-[#0B3B2E]/15 dark:bg-[#C5A059]/15 dark:text-[#D9BB7C]"
+                  >
+                    الرئيسية
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowIndexModal(false)}
+                aria-label="إغلاق"
+                className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-full text-[#476058] hover:bg-[#F4F6F4] dark:text-[#9BB2A8] dark:hover:bg-[#142F28]"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="p-4 pb-2">
+              <div className="grid grid-cols-3 gap-1 rounded-xl bg-[#F4F6F4] p-1 dark:bg-[#071310]">
+                {(
+                  [
+                    {key: 'surah', label: 'السور'},
+                    {key: 'juz', label: 'الأجزاء'},
+                    {key: 'page', label: 'رقم الصفحة'},
+                  ] as const
+                ).map((t) => (
+                  <button
+                    key={t.key}
+                    type="button"
+                    onClick={() => setIndexTab(t.key)}
+                    className={`min-h-[38px] rounded-lg text-xs font-medium transition-colors ${
+                      indexTab === t.key
+                        ? 'bg-[#0B3B2E] text-white dark:bg-[#C5A059] dark:text-[#071310]'
+                        : 'text-[#476058] dark:text-[#9BB2A8]'
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto px-4 pb-5">
+              {indexTab === 'surah' && (
+                <div className="space-y-3 pt-2">
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6B7F77]" />
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="ابحث باسم السورة أو رقمها..."
+                      className="min-h-[44px] w-full rounded-xl border border-[#0F513E]/15 bg-[#F4F6F4] pr-10 pl-4 text-sm text-[#11241E] placeholder:text-[#6B7F77] focus:border-[#C5A059] focus:outline-none dark:border-[#C5A059]/20 dark:bg-[#071310] dark:text-[#EAF0EC]"
+                    />
+                  </div>
+                  <ul className="divide-y divide-[#0F513E]/8 dark:divide-[#C5A059]/10">
+                    {filteredSurahs.map((s) => {
+                      const targetPage = SURAH_START_PAGES[s.number] || 1;
+                      return (
+                        <li key={s.number}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              flipToPage(
+                                targetPage,
+                                targetPage > pageNumber ? 'next' : 'prev',
+                              );
+                              setShowIndexModal(false);
+                              setControlsVisible(false);
+                            }}
+                            className="flex min-h-[52px] w-full items-center justify-between px-2 py-2 text-right transition-colors hover:bg-[#F4F6F4] dark:hover:bg-[#142F28]"
+                          >
+                            <div className="flex items-center gap-3">
+                              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0B3B2E]/[0.07] text-xs font-semibold tabular-nums text-[#0B3B2E] dark:bg-[#C5A059]/15 dark:text-[#D9BB7C]">
+                                {toArabicDigits(s.number)}
+                              </span>
+                              <div>
+                                <p className="font-quran text-lg font-bold text-[#0B3B2E] dark:text-[#F3E6C9]">
+                                  {s.name}
+                                </p>
+                                <p className="text-[11px] text-[#6B7F77] dark:text-[#8CA39A]">
+                                  {s.revelationType === 'Meccan'
+                                    ? 'مكية'
+                                    : 'مدنية'}{' '}
+                                  · {toArabicDigits(s.numberOfAyahs)} آية
+                                </p>
+                              </div>
+                            </div>
+                            <span className="text-xs font-medium tabular-nums text-[#9A7835] dark:text-[#D9BB7C]">
+                              ص {toArabicDigits(targetPage)}
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
+
+              {indexTab === 'juz' && (
+                <ul className="grid grid-cols-2 gap-2 pt-3">
+                  {JUZ_START_PAGES.map((j) => (
+                    <li key={j.juz}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          flipToPage(
+                            j.page,
+                            j.page > pageNumber ? 'next' : 'prev',
+                          );
+                          setShowIndexModal(false);
+                          setControlsVisible(false);
+                        }}
+                        className="flex min-h-[48px] w-full items-center justify-between rounded-xl border border-[#0F513E]/10 px-3 py-2 text-right hover:border-[#C5A059]/50 dark:border-[#C5A059]/15 dark:hover:bg-[#142F28]"
+                      >
+                        <span className="text-xs font-medium text-[#0B3B2E] dark:text-[#EAF0EC]">
+                          {j.label}
+                        </span>
+                        <span className="text-[11px] tabular-nums text-[#9A7835] dark:text-[#D9BB7C]">
+                          ص {toArabicDigits(j.page)}
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+
+              {indexTab === 'page' && (
+                <form
+                  onSubmit={handleJumpPageSubmit}
+                  className="space-y-4 pt-5 text-center"
+                >
+                  <p className="text-xs text-[#556B63] dark:text-[#8CA39A]">
+                    أدخل رقم الصفحة للانتقال المباشر (من ١ إلى ٦٠٤)
+                  </p>
+                  <input
+                    type="number"
+                    min={1}
+                    max={TOTAL_MUSHAF_PAGES}
+                    value={jumpPageInput}
+                    onChange={(e) => setJumpPageInput(e.target.value)}
+                    className="mx-auto block min-h-[52px] w-40 rounded-2xl border border-[#0F513E]/20 bg-[#F4F6F4] text-center text-xl font-semibold tabular-nums text-[#0B3B2E] focus:border-[#C5A059] focus:outline-none dark:border-[#C5A059]/25 dark:bg-[#071310] dark:text-[#F3E6C9]"
+                  />
+                  <button
+                    type="submit"
+                    className="min-h-[44px] rounded-xl bg-[#0B3B2E] px-8 text-sm font-medium text-white hover:bg-[#0F513E] dark:bg-[#C5A059] dark:text-[#071310]"
+                  >
+                    الانتقال للصفحة
+                  </button>
+                </form>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Live Tafsir Al-Muyassar Drawer */}
+      {showTafsirDrawer && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="التفسير الميسر"
+          onClick={() => setShowTafsirDrawer(false)}
+          className="fixed inset-0 z-[60] flex items-end justify-center bg-black/55 backdrop-blur-xs sm:items-center sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[85vh] w-full max-w-xl flex-col overflow-hidden rounded-t-3xl bg-white shadow-xl sm:rounded-3xl dark:bg-[#0E211C]"
+          >
+            <div className="flex items-center justify-between border-b border-[#0F513E]/10 px-5 py-4 dark:border-[#C5A059]/15">
+              <div>
+                <h3 className="text-base font-semibold text-[#0B3B2E] dark:text-[#EAF0EC]">
+                  التفسير الميسر · صفحة {toArabicDigits(pageNumber)}
+                </h3>
+                <p className="text-xs text-[#6B7F77] dark:text-[#8CA39A]">
+                  {focusedAyah
+                    ? `${focusedAyah.surah.name} · آية ${toArabicDigits(focusedAyah.numberInSurah)}`
+                    : pageData?.surahNames.join(' · ')}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowTafsirDrawer(false)}
+                aria-label="إغلاق التفسير"
+                className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-full text-[#476058] hover:bg-[#F4F6F4] dark:text-[#9BB2A8] dark:hover:bg-[#142F28]"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto px-5 py-4">
+              {tafsirLoading ? (
+                <div className="flex flex-col items-center justify-center gap-3 py-12 text-sm text-[#556B63] dark:text-[#8CA39A]">
+                  <Loader2 className="h-6 w-6 animate-spin text-[#C5A059]" />
+                  <span>جارٍ تحميل التفسير الميسر...</span>
+                </div>
+              ) : tafsirError ? (
+                <p className="py-8 text-center text-sm text-amber-700 dark:text-amber-300">
+                  {tafsirError}
+                </p>
+              ) : (
+                <div className="divide-y divide-[#0F513E]/10 dark:divide-[#C5A059]/12">
+                  {(focusedAyah ? [focusedAyah] : pageData?.ayahs || []).map(
+                    (a) => (
+                      <div
+                        key={a.number}
+                        className="space-y-2 py-4 first:pt-1 last:pb-1"
+                      >
+                        <p className="font-quran text-lg leading-[2] text-[#0B3B2E] dark:text-[#F3E6C9]">
+                          {a.text}{' '}
+                          <span className="text-[0.8em] text-[#9A7835] dark:text-[#D9BB7C]">
+                            ﴿{toArabicDigits(a.numberInSurah)}﴾
+                          </span>
+                        </p>
+                        <p className="text-sm leading-relaxed text-[#3E554D] dark:text-[#C5D4CD]">
+                          {tafsirMap[a.number] ||
+                            'التفسير غير متاح لهذه الآية حالياً.'}
+                        </p>
+                      </div>
+                    ),
+                  )}
+                  {focusedAyah && (
+                    <div className="pt-4 text-center">
+                      <button
+                        type="button"
+                        onClick={() => setFocusedAyah(null)}
+                        className="text-xs font-medium text-[#9A7835] hover:underline dark:text-[#D9BB7C]"
+                      >
+                        عرض تفسير جميع آيات الصفحة
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Personal Reflections & Notes Drawer */}
+      {showNotesDrawer && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="الملاحظات والتدبرات الشخصية"
+          onClick={() => setShowNotesDrawer(false)}
+          className="fixed inset-0 z-[60] flex items-end justify-center bg-black/55 backdrop-blur-xs sm:items-center sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl bg-white shadow-xl sm:rounded-3xl dark:bg-[#0E211C]"
+          >
+            <div className="flex items-center justify-between border-b border-[#0F513E]/10 px-5 py-4 dark:border-[#C5A059]/15">
+              <div>
+                <h3 className="text-base font-semibold text-[#0B3B2E] dark:text-[#EAF0EC]">
+                  تدبرات وملاحظات صفحة {toArabicDigits(pageNumber)}
+                </h3>
+                <p className="text-xs text-[#6B7F77] dark:text-[#8CA39A]">
+                  {focusedAyah
+                    ? `${focusedAyah.surah.name} · آية ${toArabicDigits(focusedAyah.numberInSurah)}`
+                    : 'تُحفظ ملاحظاتك داخل جهازك وتظهر في قسم الختمات'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowNotesDrawer(false)}
+                aria-label="إغلاق الملاحظات"
+                className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-full text-[#476058] hover:bg-[#F4F6F4] dark:text-[#9BB2A8] dark:hover:bg-[#142F28]"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-5 overflow-y-auto p-5">
+              <form onSubmit={handleSaveNote} className="space-y-3">
+                <textarea
+                  rows={3}
+                  value={noteDraft}
+                  onChange={(e) => setNoteDraft(e.target.value)}
+                  placeholder="اكتب خاطرة إيمانية، معنى استوقفك، أو ملاحظة للحفظ..."
+                  className="w-full resize-none rounded-2xl border border-[#0F513E]/15 bg-[#F4F6F4] p-3.5 text-sm leading-relaxed text-[#11241E] placeholder:text-[#6B7F77] focus:border-[#C5A059] focus:outline-none dark:border-[#C5A059]/20 dark:bg-[#071310] dark:text-[#EAF0EC]"
+                />
+                <button
+                  type="submit"
+                  disabled={!noteDraft.trim()}
+                  className="min-h-[42px] w-full rounded-xl bg-[#0B3B2E] text-sm font-medium text-white transition-colors hover:bg-[#0F513E] disabled:opacity-45 dark:bg-[#C5A059] dark:text-[#071310]"
+                >
+                  حفظ التدبر
+                </button>
+              </form>
+
+              {pageNotes.length > 0 && (
+                <div className="space-y-2 border-t border-[#0F513E]/10 pt-4 dark:border-[#C5A059]/12">
+                  <p className="text-xs font-medium text-[#556B63] dark:text-[#8CA39A]">
+                    الملاحظات المحفوظة لهذه الصفحة:
+                  </p>
+                  <ul className="space-y-2.5">
+                    {pageNotes.map((n) => (
+                      <li
+                        key={n.id}
+                        className="flex items-start justify-between gap-3 rounded-2xl bg-[#FBF6EA] p-3.5 dark:bg-[#081713]"
+                      >
+                        <div className="space-y-1">
+                          <p className="text-xs font-medium text-[#9A7835] dark:text-[#D9BB7C]">
+                            {n.surahName}
+                            {n.ayahNumber
+                              ? ` · آية ${toArabicDigits(n.ayahNumber)}`
+                              : ''}
+                          </p>
+                          <p className="text-sm leading-relaxed text-[#1F1A12] dark:text-[#E8EFEA]">
+                            {n.text}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteNote(n.id)}
+                          aria-label="حذف"
+                          className="text-[#6B7F77] hover:text-red-700 dark:hover:text-red-300"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
