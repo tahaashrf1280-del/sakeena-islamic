@@ -19,6 +19,74 @@ interface ChatMessage {
 }
 
 const STORAGE_KEY = 'sakinah_ai_assistant_messages';
+const FAB_POSITION_STORAGE_KEY = 'sakinah_ai_fab_position';
+const FAB_EDGE_MARGIN = 12;
+const FAB_DRAG_THRESHOLD_PX = 6;
+
+interface FabSavedPosition {
+  side: 'left' | 'right';
+  bottom: number;
+}
+
+function loadSavedFabPosition(): FabSavedPosition | null {
+  try {
+    const raw = localStorage.getItem(FAB_POSITION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (
+      parsed &&
+      (parsed.side === 'left' || parsed.side === 'right') &&
+      typeof parsed.bottom === 'number' &&
+      Number.isFinite(parsed.bottom)
+    ) {
+      return {side: parsed.side, bottom: parsed.bottom};
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function saveFabPosition(pos: FabSavedPosition): void {
+  try {
+    localStorage.setItem(FAB_POSITION_STORAGE_KEY, JSON.stringify(pos));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function readSafeAreaInsets(): {top: number; bottom: number} {
+  try {
+    const styles = getComputedStyle(document.documentElement);
+    const top = parseFloat(styles.getPropertyValue('--sat')) || 0;
+    const bottom = parseFloat(styles.getPropertyValue('--sab')) || 0;
+    return {
+      top: Number.isFinite(top) ? top : 0,
+      bottom: Number.isFinite(bottom) ? bottom : 0,
+    };
+  } catch {
+    return {top: 0, bottom: 0};
+  }
+}
+
+function clampFabCoordinates(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+): {x: number; y: number} {
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const safe = readSafeAreaInsets();
+  const minX = FAB_EDGE_MARGIN;
+  const maxX = Math.max(minX, vw - width - FAB_EDGE_MARGIN);
+  const minY = safe.top + FAB_EDGE_MARGIN;
+  const maxY = Math.max(minY, vh - height - safe.bottom - FAB_EDGE_MARGIN);
+  return {
+    x: Math.min(maxX, Math.max(minX, x)),
+    y: Math.min(maxY, Math.max(minY, y)),
+  };
+}
 
 const QUICK_PROMPTS = [
   'ما تفسير آية الكرسي؟',
@@ -218,8 +286,81 @@ export const IslamicAssistant: React.FC = () => {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [sharedId, setSharedId] = useState<string | null>(null);
 
+  const [savedFabPos, setSavedFabPos] = useState<FabSavedPosition | null>(
+    loadSavedFabPosition,
+  );
+  const [fabCoords, setFabCoords] = useState<{x: number; y: number} | null>(
+    null,
+  );
+  const [isDraggingFab, setIsDraggingFab] = useState(false);
+
+  const fabRef = useRef<HTMLButtonElement | null>(null);
+  const dragStateRef = useRef<{
+    active: boolean;
+    pointerId: number | null;
+    startClientX: number;
+    startClientY: number;
+    startLeft: number;
+    startTop: number;
+    width: number;
+    height: number;
+    moved: boolean;
+    lastX: number;
+    lastY: number;
+  }>({
+    active: false,
+    pointerId: null,
+    startClientX: 0,
+    startClientY: 0,
+    startLeft: 0,
+    startTop: 0,
+    width: 48,
+    height: 48,
+    moved: false,
+    lastX: 16,
+    lastY: 0,
+  });
+  const snapTimerRef = useRef<number | null>(null);
+
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  // Sync saved FAB position into live clamped viewport coordinates
+  useEffect(() => {
+    const syncFabPosition = () => {
+      if (!savedFabPos) {
+        setFabCoords(null);
+        return;
+      }
+      const isSm = window.matchMedia('(min-width: 640px)').matches;
+      const size = fabRef.current?.offsetWidth || (isSm ? 56 : 48);
+      const vh = window.innerHeight;
+      const vw = window.innerWidth;
+      const targetX =
+        savedFabPos.side === 'left'
+          ? FAB_EDGE_MARGIN
+          : vw - size - FAB_EDGE_MARGIN;
+      const targetY = vh - savedFabPos.bottom - size;
+      setFabCoords(clampFabCoordinates(targetX, targetY, size, size));
+    };
+
+    syncFabPosition();
+    window.addEventListener('resize', syncFabPosition);
+    window.addEventListener('orientationchange', syncFabPosition);
+    return () => {
+      window.removeEventListener('resize', syncFabPosition);
+      window.removeEventListener('orientationchange', syncFabPosition);
+    };
+  }, [savedFabPos, isOpen]);
+
+  // Cleanup any pending snap timer
+  useEffect(() => {
+    return () => {
+      if (snapTimerRef.current !== null) {
+        window.clearTimeout(snapTimerRef.current);
+      }
+    };
+  }, []);
 
   // Persist messages to localStorage
   useEffect(() => {
@@ -392,19 +533,149 @@ export const IslamicAssistant: React.FC = () => {
     }
   };
 
+  const handleFabPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    if (snapTimerRef.current !== null) {
+      window.clearTimeout(snapTimerRef.current);
+      snapTimerRef.current = null;
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    dragStateRef.current = {
+      active: true,
+      pointerId: e.pointerId,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      startLeft: rect.left,
+      startTop: rect.top,
+      width: rect.width,
+      height: rect.height,
+      moved: false,
+      lastX: rect.left,
+      lastY: rect.top,
+    };
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore if pointer capture is unavailable
+    }
+  };
+
+  const handleFabPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const state = dragStateRef.current;
+    if (!state.active || state.pointerId !== e.pointerId) return;
+
+    const dx = e.clientX - state.startClientX;
+    const dy = e.clientY - state.startClientY;
+
+    if (!state.moved && Math.hypot(dx, dy) < FAB_DRAG_THRESHOLD_PX) {
+      return;
+    }
+
+    if (!state.moved) {
+      state.moved = true;
+      setIsDraggingFab(true);
+    }
+
+    const next = clampFabCoordinates(
+      state.startLeft + dx,
+      state.startTop + dy,
+      state.width,
+      state.height,
+    );
+    state.lastX = next.x;
+    state.lastY = next.y;
+    setFabCoords(next);
+  };
+
+  const finishFabPointer = (
+    e: React.PointerEvent<HTMLButtonElement>,
+    allowTap: boolean,
+  ) => {
+    const state = dragStateRef.current;
+    if (!state.active || state.pointerId !== e.pointerId) return;
+
+    state.active = false;
+    state.pointerId = null;
+
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore
+    }
+
+    if (!state.moved) {
+      setIsDraggingFab(false);
+      if (allowTap) {
+        setIsOpen(true);
+      }
+      return;
+    }
+
+    setIsDraggingFab(false);
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const centerX = state.lastX + state.width / 2;
+    const snapSide: 'left' | 'right' = centerX < vw / 2 ? 'left' : 'right';
+    const snappedX =
+      snapSide === 'left' ? FAB_EDGE_MARGIN : vw - state.width - FAB_EDGE_MARGIN;
+    const snapped = clampFabCoordinates(
+      snappedX,
+      state.lastY,
+      state.width,
+      state.height,
+    );
+    const bottomPx = Math.round(vh - (snapped.y + state.height));
+    const persisted: FabSavedPosition = {side: snapSide, bottom: bottomPx};
+
+    setFabCoords(snapped);
+    setSavedFabPos(persisted);
+    saveFabPosition(persisted);
+  };
+
+  const handleFabClick = (e: React.MouseEvent<HTMLButtonElement>) => {
+    // Allow keyboard activation (Enter/Space) while ignoring pointer clicks already handled in pointerup
+    if (e.detail === 0) {
+      setIsOpen(true);
+    }
+  };
+
   return (
     <>
-      {/* Floating AI Action Button */}
+      {/* Draggable Floating AI Action Button */}
       {!isOpen && (
         <button
+          ref={fabRef}
           type="button"
-          onClick={() => setIsOpen(true)}
+          onPointerDown={handleFabPointerDown}
+          onPointerMove={handleFabPointerMove}
+          onPointerUp={(e) => finishFabPointer(e, true)}
+          onPointerCancel={(e) => finishFabPointer(e, false)}
+          onClick={handleFabClick}
           aria-label="افتح رفيق - المساعد الإسلامي الذكي"
-          title="رفيق - المساعد الإسلامي الذكي"
-          className="assistant-fab-glow fixed bottom-[calc(88px+env(safe-area-inset-bottom,0px))] left-4 z-40 flex h-12 w-12 items-center justify-center rounded-full border border-[#D9BB7C]/60 bg-gradient-to-br from-[#0F513E] via-[#0B3B2E] to-[#07261E] text-[#F3E6C9] transition-transform duration-200 hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D9BB7C] focus-visible:ring-offset-2 sm:bottom-24 sm:left-6 sm:h-14 sm:w-14 dark:border-[#D9BB7C]/55 dark:focus-visible:ring-offset-[#071310]"
+          title="رفيق - اسحب لتحريك الزر أو اضغط لفتح المساعد"
+          style={
+            fabCoords
+              ? {
+                  left: `${fabCoords.x}px`,
+                  top: `${fabCoords.y}px`,
+                  right: 'auto',
+                  bottom: 'auto',
+                  transition: isDraggingFab
+                    ? 'none'
+                    : 'left 280ms cubic-bezier(0.22, 1, 0.36, 1), top 280ms cubic-bezier(0.22, 1, 0.36, 1), transform 180ms ease',
+                }
+              : undefined
+          }
+          className={`assistant-fab-glow fixed z-40 flex h-12 w-12 touch-none select-none items-center justify-center rounded-full border border-[#D9BB7C]/60 bg-gradient-to-br from-[#0F513E] via-[#0B3B2E] to-[#07261E] text-[#F3E6C9] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D9BB7C] focus-visible:ring-offset-2 sm:h-14 sm:w-14 dark:border-[#D9BB7C]/55 dark:focus-visible:ring-offset-[#071310] ${
+            fabCoords
+              ? ''
+              : 'bottom-[calc(88px+env(safe-area-inset-bottom,0px))] left-4 sm:bottom-24 sm:left-6'
+          } ${isDraggingFab ? 'cursor-grabbing scale-105' : 'cursor-grab hover:scale-105 active:scale-95'}`}
         >
-          <IslamicStarCrescentIcon className="h-6 w-6 sm:h-7 sm:w-7" />
-          <span className="absolute -right-1 -top-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full border border-[#0B3B2E] bg-gradient-to-br from-[#E7CE93] to-[#C5A059] px-1 text-[8px] font-bold tracking-wide text-[#0B3B2E] shadow-xs sm:h-5 sm:min-w-[20px] sm:text-[9px]">
+          <IslamicStarCrescentIcon className="pointer-events-none h-6 w-6 sm:h-7 sm:w-7" />
+          <span className="pointer-events-none absolute -right-1 -top-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full border border-[#0B3B2E] bg-gradient-to-br from-[#E7CE93] to-[#C5A059] px-1 text-[8px] font-bold tracking-wide text-[#0B3B2E] shadow-xs sm:h-5 sm:min-w-[20px] sm:text-[9px]">
             AI
           </span>
         </button>

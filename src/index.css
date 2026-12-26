@@ -17,6 +17,11 @@
 }
 
 @layer base {
+  :root {
+    --sat: env(safe-area-inset-top, 0px);
+    --sab: env(safe-area-inset-bottom, 0px);
+  }
+
   html {
     font-family: var(--font-sans);
     scroll-behavior: smooth;
