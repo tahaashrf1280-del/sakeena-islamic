@@ -401,10 +401,10 @@ export const IslamicAssistant: React.FC = () => {
           onClick={() => setIsOpen(true)}
           aria-label="افتح رفيق - المساعد الإسلامي الذكي"
           title="رفيق - المساعد الإسلامي الذكي"
-          className="assistant-fab-glow fixed bottom-[82px] left-4 z-40 flex h-14 w-14 items-center justify-center rounded-full border border-[#D9BB7C]/60 bg-gradient-to-br from-[#0F513E] via-[#0B3B2E] to-[#07261E] text-[#F3E6C9] transition-transform duration-200 hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D9BB7C] focus-visible:ring-offset-2 sm:bottom-24 sm:left-6 sm:h-[60px] sm:w-[60px] dark:border-[#D9BB7C]/55 dark:focus-visible:ring-offset-[#071310]"
+          className="assistant-fab-glow fixed bottom-[calc(88px+env(safe-area-inset-bottom,0px))] left-4 z-40 flex h-12 w-12 items-center justify-center rounded-full border border-[#D9BB7C]/60 bg-gradient-to-br from-[#0F513E] via-[#0B3B2E] to-[#07261E] text-[#F3E6C9] transition-transform duration-200 hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D9BB7C] focus-visible:ring-offset-2 sm:bottom-24 sm:left-6 sm:h-14 sm:w-14 dark:border-[#D9BB7C]/55 dark:focus-visible:ring-offset-[#071310]"
         >
-          <IslamicStarCrescentIcon className="h-7 w-7 sm:h-8 sm:w-8" />
-          <span className="absolute -right-1 -top-1 flex h-5 min-w-[20px] items-center justify-center rounded-full border border-[#0B3B2E] bg-gradient-to-br from-[#E7CE93] to-[#C5A059] px-1 text-[9px] font-bold tracking-wide text-[#0B3B2E] shadow-xs">
+          <IslamicStarCrescentIcon className="h-6 w-6 sm:h-7 sm:w-7" />
+          <span className="absolute -right-1 -top-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full border border-[#0B3B2E] bg-gradient-to-br from-[#E7CE93] to-[#C5A059] px-1 text-[8px] font-bold tracking-wide text-[#0B3B2E] shadow-xs sm:h-5 sm:min-w-[20px] sm:text-[9px]">
             AI
           </span>
         </button>
