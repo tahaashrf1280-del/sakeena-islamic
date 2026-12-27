@@ -69,7 +69,7 @@ const BISMILLAH = 'بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَ
 const FLIP_DURATION_MS = 520;
 const MUSHAF_THEME_STORAGE_KEY = 'sakinah_mushaf_theme';
 
-type MushafTheme = 'emerald' | 'sepia' | 'amoled' | 'light';
+type MushafTheme = 'classic' | 'emerald' | 'sepia' | 'amoled' | 'light';
 
 interface MushafThemeConfig {
   key: MushafTheme;
@@ -98,12 +98,44 @@ interface MushafThemeConfig {
   diamondClass: string;
   toolbarClass: string;
   toolbarDividerClass: string;
-  spinePrefix: 'emerald' | 'sepia' | 'light';
-  depthPrefix: 'emerald' | 'sepia' | 'amoled' | 'light';
+  spinePrefix: 'classic' | 'emerald' | 'sepia' | 'light';
+  depthPrefix: 'classic' | 'emerald' | 'sepia' | 'amoled' | 'light';
   useSpineShadow: boolean;
 }
 
 const MUSHAF_THEMES: Record<MushafTheme, MushafThemeConfig> = {
+  classic: {
+    key: 'classic',
+    label: 'كلاسيكي',
+    ariaLabel: 'الوضع الكلاسيكي لمصحف المدينة المنورة',
+    themeColorMeta: '#EFE5CE',
+    backdropClass: 'bg-[#EFE5CE]',
+    sheetClass: 'border-[#1B4D3E]/25 text-[#1A1A1A]',
+    paperClass: 'mushaf-paper-classic',
+    headerRibbonClass: 'mushaf-header-ribbon-classic',
+    headerColorClass: 'bg-[#F5EBD3]/75 text-[#1B4D3E]',
+    bannerClass:
+      'border-2 border-[#C59B27] bg-gradient-to-l from-[#143D31] via-[#1B4D3E] to-[#143D31] text-[#F9E7B2] shadow-xs',
+    bismillahColorClass: 'text-[#1A1A1A]',
+    textColorClass: 'text-[#1A1A1A]',
+    ayahNumberColorClass: 'text-[#1B4D3E]',
+    bookmarkedAyahClass: 'bg-[#E9D49B]/58',
+    focusedAyahClass: 'bg-[#C59B27]/22',
+    cornerBorderClass: 'border-[#B86B35]/75',
+    footerClass: 'border-[#1B4D3E]/30 text-[#1B4D3E]',
+    sideArrowClass: 'text-[#1B4D3E]',
+    imgClass: 'mushaf-img-classic',
+    swatchBgClass: 'bg-[#FBF5E6]',
+    swatchBorderClass: 'border-[#1B4D3E]',
+    swatchAccentClass: 'bg-[#C59B27]',
+    ringOffsetClass: 'ring-offset-[#13382D]',
+    diamondClass: 'bg-[#B86B35]',
+    toolbarClass: 'border-[#C59B27]/50 bg-[#13382D]/96 text-[#FAF4E8]',
+    toolbarDividerClass: 'border-[#E6CFA0]/20',
+    spinePrefix: 'classic',
+    depthPrefix: 'classic',
+    useSpineShadow: true,
+  },
   emerald: {
     key: 'emerald',
     label: 'زمردي',
@@ -231,12 +263,19 @@ const MUSHAF_THEMES: Record<MushafTheme, MushafThemeConfig> = {
   },
 };
 
-const MUSHAF_THEME_ORDER: MushafTheme[] = ['emerald', 'sepia', 'amoled', 'light'];
+const MUSHAF_THEME_ORDER: MushafTheme[] = [
+  'classic',
+  'emerald',
+  'sepia',
+  'amoled',
+  'light',
+];
 
 function loadSavedMushafTheme(): MushafTheme {
   try {
     const saved = localStorage.getItem(MUSHAF_THEME_STORAGE_KEY);
     if (
+      saved === 'classic' ||
       saved === 'emerald' ||
       saved === 'sepia' ||
       saved === 'amoled' ||
@@ -251,7 +290,7 @@ function loadSavedMushafTheme(): MushafTheme {
   } catch {
     // Ignore storage errors
   }
-  return 'emerald';
+  return 'classic';
 }
 
 function normalizeArabicSearch(input: string): string {
@@ -949,61 +988,83 @@ export const MushafReader: React.FC<MushafReaderProps> = ({
       ? `mushaf-book-depth-${theme.depthPrefix}-odd`
       : `mushaf-book-depth-${theme.depthPrefix}-even`;
 
+    const isClassic = mushafTheme === 'classic';
+
     return (
       <div
-        className={`relative flex h-full w-full flex-col justify-between overflow-hidden rounded-[18px] border px-4 py-3.5 transition-colors duration-300 sm:rounded-[20px] sm:px-9 sm:py-5 ${depthClass} ${theme.paperClass} ${theme.sheetClass}`}
+        className={`relative flex h-full w-full flex-col justify-between overflow-hidden rounded-[16px] border transition-colors duration-300 sm:rounded-[20px] ${
+          isClassic ? 'p-2 sm:p-3.5' : 'px-4 py-3.5 sm:px-9 sm:py-5'
+        } ${depthClass} ${theme.paperClass} ${theme.sheetClass}`}
       >
         {/* Inner Spine Binding Shadow (تجليد الكتاب) */}
         {theme.useSpineShadow && (
           <div
             aria-hidden="true"
-            className={`pointer-events-none absolute inset-y-0 z-10 w-16 transition-opacity duration-300 sm:w-20 ${spineClass} ${
+            className={`pointer-events-none absolute inset-y-0 z-10 w-12 transition-opacity duration-300 sm:w-20 ${spineClass} ${
               sheetIsOdd ? 'right-0' : 'left-0'
             }`}
           />
         )}
 
-        {/* Delicate Islamic geometric corner marks */}
-        <span
-          aria-hidden="true"
-          className={`pointer-events-none absolute right-2.5 top-2.5 z-10 h-3 w-3 border-r-2 border-t-2 transition-colors duration-300 ${theme.cornerBorderClass}`}
-        />
-        <span
-          aria-hidden="true"
-          className={`pointer-events-none absolute left-2.5 top-2.5 z-10 h-3 w-3 border-l-2 border-t-2 transition-colors duration-300 ${theme.cornerBorderClass}`}
-        />
-        <span
-          aria-hidden="true"
-          className={`pointer-events-none absolute bottom-2.5 right-2.5 z-10 h-3 w-3 border-b-2 border-r-2 transition-colors duration-300 ${theme.cornerBorderClass}`}
-        />
-        <span
-          aria-hidden="true"
-          className={`pointer-events-none absolute bottom-2.5 left-2.5 z-10 h-3 w-3 border-b-2 border-l-2 transition-colors duration-300 ${theme.cornerBorderClass}`}
-        />
-
         {/* Bookmark satin ribbon hanging from top edge */}
         {sheetBookmarked && (
           <div
             aria-label="صفحة محفوظة بعلامة مرجعية"
-            className="pointer-events-none absolute left-7 top-0 z-20 h-7 w-3.5 rounded-b-[3px] bg-gradient-to-b from-[#B28735] to-[#D9BB7C] shadow-sm"
+            className="pointer-events-none absolute left-7 top-0 z-30 h-7 w-3.5 rounded-b-[3px] bg-gradient-to-b from-[#B28735] to-[#D9BB7C] shadow-sm"
           />
         )}
 
-        {/* Top Header: Decorative Islamic Bordered Ribbon with Surah Name & Juz */}
-        <header
-          className={`relative z-10 flex shrink-0 items-center justify-between px-3 py-1.5 text-xs transition-colors duration-300 sm:px-4 sm:py-2 sm:text-sm ${theme.headerRibbonClass} ${theme.headerColorClass}`}
+        {/* Inner Frame Wrapper: Triple Emerald/Gold/Terracotta border for Classic Madinah Mushaf */}
+        <div
+          className={`relative flex h-full w-full flex-col justify-between overflow-hidden ${
+            isClassic
+              ? 'mushaf-frame-classic rounded-[10px] px-2.5 py-2.5 sm:rounded-[12px] sm:px-6 sm:py-4'
+              : ''
+          }`}
         >
-          <span className="font-quran truncate text-[15px] font-bold sm:text-base">
-            {sheetData ? sheetData.surahNames.join(' · ') : '...'}
-          </span>
+          {/* Delicate Islamic geometric corner marks */}
           <span
             aria-hidden="true"
-            className={`mx-2 hidden h-1.5 w-1.5 rotate-45 transition-colors duration-300 sm:inline-block ${theme.diamondClass}`}
+            className={`pointer-events-none absolute z-10 border-r-2 border-t-2 transition-colors duration-300 ${
+              isClassic ? 'right-1.5 top-1.5 h-3.5 w-3.5' : 'right-0.5 top-0.5 h-3 w-3'
+            } ${theme.cornerBorderClass}`}
           />
-          <span className="font-quran shrink-0 text-[15px] font-bold sm:text-base">
-            {sheetData ? getJuzNameAr(sheetData.juzNumber) : ''}
-          </span>
-        </header>
+          <span
+            aria-hidden="true"
+            className={`pointer-events-none absolute z-10 border-l-2 border-t-2 transition-colors duration-300 ${
+              isClassic ? 'left-1.5 top-1.5 h-3.5 w-3.5' : 'left-0.5 top-0.5 h-3 w-3'
+            } ${theme.cornerBorderClass}`}
+          />
+          <span
+            aria-hidden="true"
+            className={`pointer-events-none absolute z-10 border-b-2 border-r-2 transition-colors duration-300 ${
+              isClassic ? 'bottom-1.5 right-1.5 h-3.5 w-3.5' : 'bottom-0.5 right-0.5 h-3 w-3'
+            } ${theme.cornerBorderClass}`}
+          />
+          <span
+            aria-hidden="true"
+            className={`pointer-events-none absolute z-10 border-b-2 border-l-2 transition-colors duration-300 ${
+              isClassic ? 'bottom-1.5 left-1.5 h-3.5 w-3.5' : 'bottom-0.5 left-0.5 h-3 w-3'
+            } ${theme.cornerBorderClass}`}
+          />
+
+          {/* Top Header: Decorative Islamic Bordered Ribbon with Surah Name (Right) & Juz (Left) */}
+          <header
+            className={`relative z-10 flex shrink-0 items-center justify-between px-3 py-1.5 text-xs transition-colors duration-300 sm:px-4 sm:py-2 sm:text-sm ${
+              isClassic ? 'mx-1 mt-0.5 rounded-sm' : ''
+            } ${theme.headerRibbonClass} ${theme.headerColorClass}`}
+          >
+            <span className="font-quran truncate text-[15px] font-bold sm:text-base">
+              {sheetData ? sheetData.surahNames.join(' · ') : '...'}
+            </span>
+            <span
+              aria-hidden="true"
+              className={`mx-2 h-1.5 w-1.5 shrink-0 rotate-45 transition-colors duration-300 ${theme.diamondClass}`}
+            />
+            <span className="font-quran shrink-0 text-[15px] font-bold sm:text-base">
+              {sheetData ? getJuzNameAr(sheetData.juzNumber) : ''}
+            </span>
+          </header>
 
         {/* Center Page Body: High-Res Madinah Mushaf Image OR Justified 15-Line Uthmanic Text */}
         {(() => {
@@ -1082,16 +1143,39 @@ export const MushafReader: React.FC<MushafReaderProps> = ({
                       key={`${sheetPageNum}-${seg.surah.number}-${seg.ayahs[0]?.number}`}
                       className="w-full"
                     >
-                      {/* Ornamental Surah Banner */}
-                      {seg.showBanner && (
-                        <div
-                          className={`mx-auto mb-2.5 w-full rounded-lg px-4 py-1.5 text-center transition-colors duration-300 ${theme.bannerClass}`}
-                        >
-                          <p className="font-quran text-lg font-bold sm:text-xl">
-                            {seg.surah.name}
-                          </p>
-                        </div>
-                      )}
+                      {/* Ornamental Surah Banner (Classic Madinah emerald cartouche with side medallions) */}
+                      {seg.showBanner &&
+                        (isClassic ? (
+                          <div className="relative mx-auto mb-3 flex w-full items-center justify-center">
+                            <span
+                              aria-hidden="true"
+                              className="z-10 -ml-2 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border-2 border-[#C59B27] bg-[#FBF5E6] shadow-xs"
+                            >
+                              <span className="h-3 w-3 rounded-full border border-[#B86B35] bg-[#1B4D3E]" />
+                            </span>
+                            <div
+                              className={`relative flex-1 rounded-md px-4 py-1.5 text-center ring-1 ring-[#B86B35]/60 ring-inset transition-colors duration-300 ${theme.bannerClass}`}
+                            >
+                              <p className="font-quran text-lg font-bold tracking-wide text-[#F9E7B2] sm:text-xl">
+                                {seg.surah.name}
+                              </p>
+                            </div>
+                            <span
+                              aria-hidden="true"
+                              className="z-10 -mr-2 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border-2 border-[#C59B27] bg-[#FBF5E6] shadow-xs"
+                            >
+                              <span className="h-3 w-3 rounded-full border border-[#B86B35] bg-[#1B4D3E]" />
+                            </span>
+                          </div>
+                        ) : (
+                          <div
+                            className={`mx-auto mb-2.5 w-full rounded-lg px-4 py-1.5 text-center transition-colors duration-300 ${theme.bannerClass}`}
+                          >
+                            <p className="font-quran text-lg font-bold sm:text-xl">
+                              {seg.surah.name}
+                            </p>
+                          </div>
+                        ))}
 
                       {/* Bismillah */}
                       {seg.showBismillah && (
@@ -1154,11 +1238,20 @@ export const MushafReader: React.FC<MushafReaderProps> = ({
                               }`}
                             >
                               {ayah.text}{' '}
-                              <span
-                                className={`inline-block whitespace-nowrap text-[0.78em] transition-colors duration-300 ${theme.ayahNumberColorClass}`}
-                              >
-                                ﴿{toArabicDigits(ayah.numberInSurah)}﴾
-                              </span>{' '}
+                              {isClassic ? (
+                                <span
+                                  className="mushaf-ayah-medallion tabular-nums"
+                                  aria-label={`آية ${toArabicDigits(ayah.numberInSurah)}`}
+                                >
+                                  {toArabicDigits(ayah.numberInSurah)}
+                                </span>
+                              ) : (
+                                <span
+                                  className={`inline-block whitespace-nowrap text-[0.78em] transition-colors duration-300 ${theme.ayahNumberColorClass}`}
+                                >
+                                  ﴿{toArabicDigits(ayah.numberInSurah)}﴾
+                                </span>
+                              )}{' '}
                             </span>
                           );
                         })}
@@ -1171,16 +1264,33 @@ export const MushafReader: React.FC<MushafReaderProps> = ({
           );
         })()}
 
-        {/* Pure Centered Ornamental Page Number Footer (Swipe or tap edges to turn) */}
-        <footer
-          className={`relative z-10 flex shrink-0 items-center justify-center border-t pt-1.5 transition-colors duration-300 sm:pt-2 ${theme.footerClass}`}
-        >
-          <span className="font-quran flex items-center gap-2 text-sm font-bold tabular-nums sm:text-[15px]">
-            <span className="h-px w-5 bg-current opacity-35" aria-hidden="true" />
-            <span>{toArabicDigits(sheetPageNum)}</span>
-            <span className="h-px w-5 bg-current opacity-35" aria-hidden="true" />
-          </span>
-        </footer>
+          {/* Pure Centered Ornamental Page Number Footer */}
+          <footer
+            className={`relative z-10 flex shrink-0 items-center justify-center border-t pt-1.5 transition-colors duration-300 sm:pt-2 ${theme.footerClass}`}
+          >
+            {isClassic ? (
+              <div className="flex items-center gap-2.5">
+                <span
+                  aria-hidden="true"
+                  className="h-px w-8 bg-gradient-to-l from-[#B86B35] to-transparent"
+                />
+                <span className="font-quran inline-flex min-w-[42px] items-center justify-center rounded-sm border border-[#1B4D3E] bg-[#FBF5E6] px-2.5 py-0.5 text-sm font-bold tabular-nums text-[#1B4D3E] ring-1 ring-[#C59B27]/85 ring-offset-1 ring-offset-[#FBF5E6] sm:text-[15px]">
+                  {toArabicDigits(sheetPageNum)}
+                </span>
+                <span
+                  aria-hidden="true"
+                  className="h-px w-8 bg-gradient-to-r from-[#B86B35] to-transparent"
+                />
+              </div>
+            ) : (
+              <span className="font-quran flex items-center gap-2 text-sm font-bold tabular-nums sm:text-[15px]">
+                <span className="h-px w-5 bg-current opacity-35" aria-hidden="true" />
+                <span>{toArabicDigits(sheetPageNum)}</span>
+                <span className="h-px w-5 bg-current opacity-35" aria-hidden="true" />
+              </span>
+            )}
+          </footer>
+        </div>
       </div>
     );
   };
@@ -1336,15 +1446,15 @@ export const MushafReader: React.FC<MushafReaderProps> = ({
           >
             {/* Circular Reading Theme Swatches Row */}
             <div
-              className={`mb-2 flex items-center justify-between gap-2 border-b px-1.5 pb-2 ${theme.toolbarDividerClass}`}
+              className={`mb-2 flex items-center justify-between gap-2 border-b px-1 pb-2 sm:px-2 ${theme.toolbarDividerClass}`}
             >
-              <span className="whitespace-nowrap text-[11px] font-medium opacity-80 sm:text-xs">
+              <span className="hidden whitespace-nowrap text-xs font-medium opacity-80 sm:inline">
                 وضع القراءة
               </span>
               <div
                 role="group"
                 aria-label="أوضاع القراءة والألوان"
-                className="flex items-center gap-2.5 sm:gap-3"
+                className="flex w-full items-center justify-evenly gap-1.5 sm:w-auto sm:justify-end sm:gap-3"
               >
                 {MUSHAF_THEME_ORDER.map((themeKey) => {
                   const opt = MUSHAF_THEMES[themeKey];
@@ -1369,8 +1479,10 @@ export const MushafReader: React.FC<MushafReaderProps> = ({
                         {isActive ? (
                           <Check
                             className={`h-3.5 w-3.5 stroke-[2.6] ${
-                              themeKey === 'light' || themeKey === 'sepia'
-                                ? 'text-[#2B1E16]'
+                              themeKey === 'light' ||
+                              themeKey === 'sepia' ||
+                              themeKey === 'classic'
+                                ? 'text-[#1B4D3E]'
                                 : 'text-[#F3E6C9]'
                             }`}
                           />
