@@ -785,8 +785,8 @@ export const MushafReader: React.FC<MushafReaderProps> = ({
     setDragOffsetPx(0);
 
     if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.25) {
-      // Arabic RTL Mushaf: drag to the right opens NEXT page, drag to the left goes to PREVIOUS page
-      if (dx > 0) {
+      // Swipe left opens NEXT page, swipe right goes to PREVIOUS page
+      if (dx < 0) {
         goToNextPage();
       } else {
         goToPrevPage();
@@ -852,17 +852,29 @@ export const MushafReader: React.FC<MushafReaderProps> = ({
     });
   };
 
-  // Preload adjacent Madinah Mushaf page images silently for zero-flicker 3D flips
+  // Preload adjacent Madinah Mushaf page images silently for zero-delay flipping
   useEffect(() => {
     if (viewMode !== 'image') return;
-    [pageNumber + 1, pageNumber - 1].forEach((p) => {
-      if (p >= 1 && p <= TOTAL_MUSHAF_PAGES) {
-        const img = new Image();
-        img.src =
-          imgSourceMap[p] === 'backup'
-            ? getBackupMushafImageUrl(p)
-            : getPrimaryMushafImageUrl(p);
-      }
+    [pageNumber + 1, pageNumber - 1, pageNumber + 2].forEach((p) => {
+      if (p < 1 || p > TOTAL_MUSHAF_PAGES) return;
+      const stage = imgSourceMap[p] ?? 'primary';
+      if (stage === 'failed') return;
+      const img = new Image();
+      img.decoding = 'async';
+      img.onload = () => {
+        setImgLoadedMap((prev) => (prev[p] ? prev : {...prev, [p]: true}));
+      };
+      img.onerror = () => {
+        setImgSourceMap((prev) => {
+          const cur = prev[p] ?? 'primary';
+          const next = cur === 'primary' ? 'backup' : 'failed';
+          return {...prev, [p]: next};
+        });
+      };
+      img.src =
+        stage === 'backup'
+          ? getBackupMushafImageUrl(p)
+          : getPrimaryMushafImageUrl(p);
     });
   }, [pageNumber, viewMode, imgSourceMap]);
 
@@ -877,14 +889,35 @@ export const MushafReader: React.FC<MushafReaderProps> = ({
   };
 
   const handleBookmarkPage = () => {
-    if (!pageData || pageData.ayahs.length === 0) return;
-    const firstAyah = focusedAyah || pageData.ayahs[0];
+    const firstAyah = focusedAyah || pageData?.ayahs?.[0] || null;
+    if (firstAyah) {
+      onSaveBookmark({
+        surahNumber: firstAyah.surah.number,
+        surahName: firstAyah.surah.name,
+        ayahNumber: firstAyah.numberInSurah,
+        pageNumber,
+        ayahTextPreview: firstAyah.text.slice(0, 72),
+        savedAt: new Date().toLocaleDateString('ar-EG'),
+      });
+      showToast(`تم حفظ العلامة المرجعية · صفحة ${toArabicDigits(pageNumber)}`);
+      return;
+    }
+    let fallbackSurahNum = 1;
+    for (let num = 1; num <= 114; num++) {
+      if (
+        SURAH_START_PAGES[num] !== undefined &&
+        pageNumber >= SURAH_START_PAGES[num]
+      ) {
+        fallbackSurahNum = num;
+      }
+    }
+    const fallbackMeta = surahs.find((s) => s.number === fallbackSurahNum);
     onSaveBookmark({
-      surahNumber: firstAyah.surah.number,
-      surahName: firstAyah.surah.name,
-      ayahNumber: firstAyah.numberInSurah,
+      surahNumber: fallbackSurahNum,
+      surahName: fallbackMeta?.name || `صفحة ${toArabicDigits(pageNumber)}`,
+      ayahNumber: 1,
       pageNumber,
-      ayahTextPreview: firstAyah.text.slice(0, 72),
+      ayahTextPreview: '',
       savedAt: new Date().toLocaleDateString('ar-EG'),
     });
     showToast(`تم حفظ العلامة المرجعية · صفحة ${toArabicDigits(pageNumber)}`);
@@ -1444,6 +1477,36 @@ export const MushafReader: React.FC<MushafReaderProps> = ({
             aria-label="أدوات المصحف"
             className={`mushaf-bar-enter pointer-events-auto w-full max-w-[92vw] rounded-2xl border px-2 py-2.5 shadow-2xl backdrop-blur-md transition-colors duration-300 sm:max-w-2xl sm:px-3 ${theme.toolbarClass}`}
           >
+            {/* Current Page Info: Surah, Juz & Direct Page Jump (1–604) */}
+            <div
+              className={`mb-2 flex items-center justify-between gap-2 border-b px-1.5 pb-2 ${theme.toolbarDividerClass}`}
+            >
+              <div className="min-w-0">
+                <p className="font-quran truncate text-sm font-bold leading-tight text-[#F3E6C9] sm:text-base">
+                  {pageData ? pageData.surahNames.join(' · ') : `صفحة ${toArabicDigits(pageNumber)}`}
+                </p>
+                <p className="text-[11px] opacity-75">
+                  {pageData
+                    ? getJuzNameAr(pageData.juzNumber)
+                    : 'مصحف المدينة المنورة'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setJumpPageInput(String(pageNumber));
+                  setIndexTab('page');
+                  setShowIndexModal(true);
+                }}
+                title="الانتقال المباشر إلى رقم صفحة"
+                className="flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-xl border border-[#C5A059]/35 bg-white/10 px-2.5 text-xs font-semibold tabular-nums text-[#F3E6C9] transition-colors hover:bg-white/20"
+              >
+                <span>
+                  ص {toArabicDigits(pageNumber)} / {toArabicDigits(TOTAL_MUSHAF_PAGES)}
+                </span>
+              </button>
+            </div>
+
             {/* Circular Reading Theme Swatches Row */}
             <div
               className={`mb-2 flex items-center justify-between gap-2 border-b px-1 pb-2 sm:px-2 ${theme.toolbarDividerClass}`}
@@ -1602,12 +1665,12 @@ export const MushafReader: React.FC<MushafReaderProps> = ({
               {viewMode === 'image' ? (
                 <>
                   <Type className="h-3.5 w-3.5 text-[#D9BB7C]" />
-                  <span>نص</span>
+                  <span>نص تفاعلي</span>
                 </>
               ) : (
                 <>
                   <ImageIcon className="h-3.5 w-3.5 text-[#D9BB7C]" />
-                  <span>صور</span>
+                  <span>صور {toArabicDigits(TOTAL_MUSHAF_PAGES)}</span>
                 </>
               )}
             </button>
